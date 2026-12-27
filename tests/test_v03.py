@@ -62,6 +62,7 @@ class FormatterTest(unittest.TestCase):
     def test_fmt_check_cli(self) -> None:
         result = _run("fmt", "--check", "examples", "stdlib", "tests/ya")
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(b"\r\n", (ROOT / "examples/11_wordbook.ya").read_bytes())
         with tempfile.TemporaryDirectory(dir=ROOT) as tmp:
             p = Path(tmp) / "messy.ya"
             p.write_text('fn main(){\n  print(  "hi" )\n}\n', encoding="utf-8")

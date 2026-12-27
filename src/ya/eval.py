@@ -409,7 +409,7 @@ class _Interpreter:
             if sym.name == "write_file":
                 path = Path(values[0])
                 try:
-                    path.write_text(values[1], encoding="utf-8")
+                    path.write_text(values[1], encoding="utf-8", newline="\n")
                     return EnumValue("Result", "Ok", (True,))
                 except OSError as exc:
                     return EnumValue("Result", "Err", (f"写文件失败：{exc}",))

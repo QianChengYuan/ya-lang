@@ -174,5 +174,5 @@ def format_file(path: Path, check_only: bool = False) -> tuple[bool, str]:
     source = path.read_text(encoding="utf-8")
     formatted = format_source(source)
     if not check_only and formatted != source:
-        path.write_text(formatted, encoding="utf-8")
+        path.write_text(formatted, encoding="utf-8", newline="\n")
     return formatted == source, formatted

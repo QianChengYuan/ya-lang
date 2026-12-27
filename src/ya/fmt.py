@@ -22,8 +22,9 @@ _CLOSE_KINDS = {")", "]", "}"}
 _WORD_KINDS = {"IDENT", "KEYWORD", "INT", "FLOAT", "STRING"}
 _BINARY_KINDS = {
     "+", "*", "/", "%", "=", "==", "!=", "<=", ">=", "<", ">", "->", "=>", "|",
+    "+=", "-=", "*=", "/=", "%=",
 }
-_GENERIC_NAMES = {"List", "Option", "Result"}
+_GENERIC_NAMES = {"List", "Option", "Result", "HashMap", "HashSet"}
 _UNARY_PREV_KEYWORDS = {"return", "if", "while", "in", "and", "or", "not", "else", "match"}
 
 
@@ -50,10 +51,14 @@ def _roles(tokens: list[Token], prev_line_tok: Token | None, generic_depth: int)
     out: list[str] = []
     prev = prev_line_tok
     depth = generic_depth
-    for tok in tokens:
+    for idx, tok in enumerate(tokens):
         role = ""
         if tok.kind == "<":
             if prev is not None and prev.kind == "IDENT" and prev.text in _GENERIC_NAMES:
+                role = "gen_lt"
+                depth += 1
+            elif depth == 0 and prev is not None and prev.kind == "IDENT" and _call_generic_ahead(tokens, idx):
+                # 显式泛型实参的调用：id<Int>(3) 或函数声明 fn id<T>(x: T) -> T
                 role = "gen_lt"
                 depth += 1
         elif tok.kind == ">":
@@ -65,7 +70,8 @@ def _roles(tokens: list[Token], prev_line_tok: Token | None, generic_depth: int)
                 prev is None
                 or prev.kind in _OPEN_KINDS
                 or prev.kind in _CLOSE_KINDS - {")", "]"}
-                or prev.kind in (",", ":", "=", "=>", "->", "+", "-", "*", "/", "%", "<", ">", "<=", ">=", "==", "!=", ";")
+                or prev.kind in (",", ":", "=", "=>", "->", "+", "-", "*", "/", "%", "<", ">", "<=", ">=", "==", "!=", ";",
+                                 "+=", "-=", "*=", "/=", "%=")
                 or (prev.kind == "KEYWORD" and prev.text in _UNARY_PREV_KEYWORDS)
             )
             # `)`、`]` 后通常是二元减法；`}` 后一般也是新语句/二元位置，保守按二元处理。
@@ -90,7 +96,7 @@ def _separator(prev: Token, cur: Token, prev_role: str, cur_role: str) -> str:
     if prev_role == "gen_lt":
         return ""
     if prev_role == "gen_gt":
-        return "" if cur.kind == ">" else " "
+        return "" if cur.kind in (">", "(") else " "
 
     # 区间符号
     if cur.kind in ("..", "..=") or prev.kind in ("..", "..="):
@@ -109,11 +115,12 @@ def _separator(prev: Token, cur: Token, prev_role: str, cur_role: str) -> str:
     if prev.kind == "{":
         return " "
     if cur.kind == "(":
-        if prev.kind == "IDENT" or prev.text in ("Some", "None", "Ok", "Err") or prev.kind in ("(", "["):
+        if prev.kind == "IDENT" or prev.text in ("Some", "None", "Ok", "Err", "fn") or prev.kind in ("(", "["):
             return ""
         return " "
     if cur.kind == "[":
-        return "" if prev.kind in ("(", "[") else " "
+        # 下标访问 xs[0]、s[i]、f(x)[0] 紧贴前一个值；列表字面量前保留空格
+        return "" if prev.kind in ("(", "[", "IDENT", ")", "]", "?") else " "
     if cur.kind == ":":
         return ""
     if prev.kind in (":", ",", ";"):
@@ -130,6 +137,25 @@ def _separator(prev: Token, cur: Token, prev_role: str, cur_role: str) -> str:
     if _is_wordlike(prev) and _is_wordlike(cur):
         return " "
     return " "
+
+
+def _call_generic_ahead(tokens: list[Token], idx: int) -> bool:
+    """判断 tokens[idx] 的 < 是否开启一组显式泛型实参，且右尖括号后面紧跟 (。"""
+    depth = 1
+    j = idx + 1
+    while j < len(tokens):
+        t = tokens[j]
+        if t.kind == "<":
+            depth += 1
+        elif t.kind == ">":
+            depth -= 1
+            if depth == 0:
+                return j + 1 < len(tokens) and tokens[j + 1].kind == "("
+        elif not (t.kind == "IDENT" or t.kind == "," or t.kind in ("(", ")", "->")
+                  or (t.kind == "KEYWORD" and t.text == "fn")):
+            return False
+        j += 1
+    return False
 
 
 def _is_wordlike(tok: Token) -> bool:

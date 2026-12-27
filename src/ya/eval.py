@@ -19,22 +19,170 @@ v0.2 新增：
 
 from __future__ import annotations
 
+import math
 import random
 import re
 import sys
 import time
 from dataclasses import dataclass, field
+from functools import cmp_to_key
 from pathlib import Path
 from typing import Any, Optional, TextIO
 
 from . import nodes as N
 from .diagnostics import CompileError, Diagnostic, RuntimeFault, Span
+from .regex_compat import REGEX_INVALID, translate_for_python
+
+# ---- 调用深度（解释器与 JS 后端共用同一上限与文案，见 docs/ERRORS.md E0708）----
+
+CALL_DEPTH_LIMIT = 1000
+CALL_DEPTH_MESSAGE = "函数调用的层数太深了（超过 1000 层），可能是无限递归"
+CALL_DEPTH_HINT = "检查递归函数有没有写出会结束的条件；如果确实需要很深，请改写为循环。"
+
+# 每次芽语言函数调用大约占用十几层 Python 帧。进入求值前把 Python 的递归上限临时抬高，
+# 保证先触发的是芽语言自己的 E0708 四段式报错，而不是 Python 的 RecursionError。
+_PY_FRAMES_PER_CALL = 24
+
+
+class _CallDepthGuard:
+    """临时抬高 Python 递归上限，并把漏网的 RecursionError 转成 Ya 的 E0708。"""
+
+    def __init__(self, path: str = "", source: str = "", span: Optional[Span] = None) -> None:
+        self.path = path
+        self.source = source
+        self.span = span or Span(1, 1, 1)
+        self._old_limit = 0
+
+    def __enter__(self) -> "_CallDepthGuard":
+        self._old_limit = sys.getrecursionlimit()
+        needed = CALL_DEPTH_LIMIT * _PY_FRAMES_PER_CALL + 2000
+        if needed > self._old_limit:
+            sys.setrecursionlimit(needed)
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> bool:
+        if sys.getrecursionlimit() != self._old_limit:
+            sys.setrecursionlimit(self._old_limit)
+        if exc_type is not None and issubclass(exc_type, RecursionError):
+            raise RuntimeFault(Diagnostic(
+                "E0708", CALL_DEPTH_MESSAGE, self.span, CALL_DEPTH_HINT,
+                path=self.path, source=self.source,
+            )) from None
+        return False
+
+
+# ---- Float 文本格式（解释器与 JS 后端的 __formatFloat 必须逐字一致）----
+
+def format_float(value: float) -> str:
+    """把 Float 转成文本：两端共用同一套规则（等价于 Python 的 repr）。
+
+    - 非有限值：inf / -inf / nan；
+    - 负零保留符号：-0.0；
+    - 有限值取最短往返数字；十进制指数在 [-4, 16) 内用定点写法（整数值补 .0），
+      否则用科学计数法且指数至少两位（如 1e+16、1.5e-07）。
+    """
+    if math.isnan(value):
+        return "nan"
+    if math.isinf(value):
+        return "inf" if value > 0 else "-inf"
+    if value == 0.0:
+        return "-0.0" if math.copysign(1.0, value) < 0 else "0.0"
+    digits, exp10 = _shortest_digits(abs(value))
+    return _render_float_digits(value < 0, digits, exp10)
+
+
+def _shortest_digits(value: float) -> tuple[str, int]:
+    """由 Python repr（最短往返表示）拆出有效数字与最高位十进制指数。"""
+    text = repr(value)
+    if "e" in text or "E" in text:
+        mant, _, exp_s = text.lower().partition("e")
+        exp = int(exp_s)
+    else:
+        mant, exp = text, 0
+    if "." in mant:
+        int_part, frac_part = mant.split(".")
+    else:
+        int_part, frac_part = mant, ""
+    stripped_int = int_part.lstrip("0")
+    if stripped_int:
+        combined = stripped_int + frac_part
+        exp10 = exp + len(stripped_int) - 1
+    else:
+        stripped_frac = frac_part.lstrip("0")
+        combined = stripped_frac
+        exp10 = exp - (len(frac_part) - len(stripped_frac)) - 1
+    digits = combined.rstrip("0") or "0"
+    return digits, exp10
+
+
+def _render_float_digits(negative: bool, digits: str, exp10: int) -> str:
+    if -4 <= exp10 < 16:
+        if exp10 >= len(digits) - 1:
+            body = digits + "0" * (exp10 - (len(digits) - 1)) + ".0"
+        elif exp10 >= 0:
+            body = digits[: exp10 + 1] + "." + digits[exp10 + 1:]
+        else:
+            body = "0." + "0" * (-exp10 - 1) + digits
+    else:
+        mantissa = digits[0] + "." + digits[1:] if len(digits) > 1 else digits
+        sign = "-" if exp10 < 0 else "+"
+        body = f"{mantissa}e{sign}{abs(exp10):02d}"
+    return ("-" if negative else "") + body
+
+
+_FLOAT_TEXT_RE = re.compile(r"^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$")
+
+
+def parse_float_text(text: str) -> Optional[float]:
+    """文本转 Float 的唯一入口：与 JS 后端 __strToFloat 的接受范围一致。"""
+    stripped = text.strip()
+    if not _FLOAT_TEXT_RE.match(stripped):
+        return None
+    return float(stripped)
+
+
 from .resolve import Sym
 
 INT_MIN = -(2 ** 63)
 INT_MAX = 2 ** 63 - 1
 
 VOID = object()  # 「没有值」的单例
+
+
+class YaSet:
+    """HashSet 的运行时表示：按插入顺序遍历的集合（与 JS 的 Set 顺序一致）。"""
+
+    def __init__(self) -> None:
+        self._d: dict[Any, None] = {}
+
+    def add(self, v: Any) -> None:
+        self._d[v] = None
+
+    def discard(self, v: Any) -> None:
+        self._d.pop(v, None)
+
+    def remove(self, v: Any) -> None:
+        self._d.pop(v, None)
+
+    def __contains__(self, v: Any) -> bool:
+        return v in self._d
+
+    def __len__(self) -> int:
+        return len(self._d)
+
+    def __iter__(self):
+        return iter(self._d)
+
+    def __bool__(self) -> bool:
+        return bool(self._d)
+
+    def __eq__(self, other: Any) -> bool:
+        if not isinstance(other, YaSet):
+            return NotImplemented
+        return self._d.keys() == other._d.keys()
+
+    def clear(self) -> None:
+        self._d.clear()
 
 
 @dataclass(frozen=True)
@@ -169,10 +317,19 @@ class _Interpreter:
                 main_sym.span,
                 "把 main 写成 fn main() { ... } 的形式；需要读输入可以用 input()。",
             )])
-        self._call(main_sym, [], Span(1, 1, 1))
+        main_mod = getattr(main_sym.decl, "module", None)
+        with _CallDepthGuard(getattr(main_mod, "display", ""), getattr(main_mod, "source", ""),
+                             main_sym.span):
+            self._call(main_sym, [], Span(1, 1, 1))
 
     def run_item(self, item: Any) -> Any:
         """REPL 模式：执行单个顶层条目，表达式语句返回它的值。"""
+        mod = getattr(item, "module", None)
+        with _CallDepthGuard(getattr(mod, "display", ""), getattr(mod, "source", ""),
+                             getattr(item, "span", None)):
+            return self._run_item(item)
+
+    def _run_item(self, item: Any) -> Any:
         if isinstance(item, N.FnDecl):
             if getattr(item, "sym", None) is not None:
                 self.functions[item.name] = item.sym
@@ -252,9 +409,9 @@ class _Interpreter:
 
     def _call(self, sym: Sym, args: list[Any], span: Span) -> Any:
         self.call_depth += 1
-        if self.call_depth > 1000:
-            self.fault("E0702", "函数调用的层数太深了（超过 1000 层），可能是无限递归",
-                       span, "检查递归函数有没有写出会结束的条件。")
+        if self.call_depth > CALL_DEPTH_LIMIT:
+            self.call_depth -= 1
+            self.fault("E0708", CALL_DEPTH_MESSAGE, span, CALL_DEPTH_HINT)
         fn: N.FnDecl = sym.decl
         saved = self.env
         frame: dict[Sym, Any] = {}
@@ -283,10 +440,9 @@ class _Interpreter:
         if fnval.env is None and fnval.sym is not None:
             return self._call(fnval.sym, args, span)
         self.call_depth += 1
-        if self.call_depth > 1000:
+        if self.call_depth > CALL_DEPTH_LIMIT:
             self.call_depth -= 1
-            self.fault("E0702", "函数调用的层数太深了（超过 1000 层），可能是无限递归",
-                       span, "检查递归函数有没有写出会结束的条件。")
+            self.fault("E0708", CALL_DEPTH_MESSAGE, span, CALL_DEPTH_HINT)
         saved = self.env
         frame: dict[Sym, Any] = {}
         for p, v in zip(fnval.params, args):
@@ -334,8 +490,15 @@ class _Interpreter:
         if isinstance(node, N.VarDecl):
             self.env.declare(node.sym, self._eval_expr(node.value))
             return
+        if isinstance(node, N.LetDestructure):
+            value = self._eval_expr(node.value)
+            binds: dict[Sym, Any] = {}
+            self._match_pattern(node.pattern, value, binds)
+            for sym, v in binds.items():
+                self.env.declare(sym, v)
+            return
         if isinstance(node, N.Assign):
-            self._store(node.target.sym, self._eval_expr(node.value))
+            self._exec_assign(node)
             return
         if isinstance(node, N.ReturnStmt):
             val = self._eval_expr(node.value) if node.value is not None else VOID
@@ -465,37 +628,109 @@ class _Interpreter:
                 return rec.fields[node.name]
             self.fault("E0311", f"这个值上没有字段「{node.name}」", node.name_span,
                        "检查记录类型里声明了哪些字段。", node)
+        if isinstance(node, N.IndexExpr):
+            recv = self._eval_expr(node.receiver)
+            idx = self._eval_expr(node.index)
+            if isinstance(recv, list):
+                self._check_list_index(recv, idx, node.index, node)
+                return recv[idx]
+            if isinstance(recv, str):
+                if idx < 0 or idx >= len(recv):
+                    self.fault("E0707",
+                               f"文本下标 {idx} 越界了，文本一共有 {len(recv)} 个字符（下标 0 到 {len(recv) - 1}）",
+                               node.index.span, "检查下标范围，或用 len() 先确认文本长度。", node)
+                return recv[idx]
+            raise AssertionError(f"下标访问了非列表/文本：{type(recv).__name__}")
         if isinstance(node, N.MatchExpr):
             return self._eval_match(node)
         raise AssertionError(f"未处理的表达式节点：{type(node).__name__}")
 
+    def _check_list_index(self, recv: list, idx: int, idx_node: Any, node: Any) -> None:
+        if idx < 0 or idx >= len(recv):
+            self.fault("E0705",
+                       f"列表下标 {idx} 越界了，列表一共有 {len(recv)} 个元素（下标 0 到 {len(recv) - 1}）",
+                       getattr(idx_node, "span", node.span),
+                       "检查下标范围，或用 len() 先确认列表长度。", node)
+
+    def _exec_assign(self, node: N.Assign) -> None:
+        target = node.target
+        if isinstance(target, N.IndexExpr):
+            recv = self._eval_expr(target.receiver)
+            idx = self._eval_expr(target.index)
+            if not isinstance(recv, list):
+                raise AssertionError("下标赋值目标不是列表")
+            self._check_list_index(recv, idx, target.index, node)
+            if node.op == "=":
+                recv[idx] = self._eval_expr(node.value)
+            else:
+                right = self._eval_expr(node.value)
+                recv[idx] = self._apply_binary(node.op[:-1], recv[idx], right, node)
+            return
+        if node.op == "=":
+            self._store(target.sym, self._eval_expr(node.value))
+            return
+        current = self._load(target.sym)
+        right = self._eval_expr(node.value)
+        self._store(target.sym, self._apply_binary(node.op[:-1], current, right, node))
+
+    def _match_pattern(self, pat: N.Pattern, value: Any, binds: dict[Sym, Any]) -> bool:
+        """尝试用模式 pat 匹配 value；成功时把绑定写进 binds 并返回 True。"""
+        if isinstance(pat, N.WildcardPattern):
+            return True
+        if isinstance(pat, N.BindPattern):
+            binds[pat.sym] = value
+            return True
+        if isinstance(pat, N.LiteralPattern):
+            if isinstance(value, bool) != isinstance(pat.value, bool):
+                return False
+            return value == pat.value
+        if isinstance(pat, N.CtorPattern):
+            if not isinstance(value, EnumValue) or value.variant != pat.name:
+                return False
+            if len(value.fields) != len(pat.args):
+                return False
+            for sub, field_value in zip(pat.args, value.fields):
+                if not self._match_pattern(sub, field_value, binds):
+                    return False
+            return True
+        if isinstance(pat, N.ListPattern):
+            if not isinstance(value, list) or len(value) != len(pat.items):
+                return False
+            for sub, item in zip(pat.items, value):
+                if not self._match_pattern(sub, item, binds):
+                    return False
+            return True
+        if isinstance(pat, N.RecordPattern):
+            if not isinstance(value, RecordValue):
+                return False
+            for fname, _, sub in pat.fields:
+                if fname not in value.fields:
+                    return False
+                if not self._match_pattern(sub, value.fields[fname], binds):
+                    return False
+            return True
+        raise AssertionError(f"未处理的模式节点：{type(pat).__name__}")
+
     def _eval_match(self, node: N.MatchExpr) -> Any:
         scrut = self._eval_expr(node.scrutinee)
-        chosen: N.MatchArm | None = None
         for candidate in node.arms:
-            if candidate.pattern_kind == "literal":
-                if candidate.literal == scrut:
-                    chosen = candidate
-                    break
-            elif candidate.pattern_name == "_":
-                chosen = candidate
-                break
-            elif isinstance(scrut, EnumValue) and candidate.pattern_name == scrut.variant:
-                chosen = candidate
-                break
-        if chosen is None:
-            self.fault("E0501", "match 没有覆盖这个值的分支", node.span,
-                       "补上对应分支，或在最后写一个 _ => ...。", node)
-        added: list[Sym] = []
-        try:
-            fields = scrut.fields if isinstance(scrut, EnumValue) else ()
-            for b, v in zip(chosen.bindings, fields):
-                self.env.declare(b.sym, v)
-                added.append(b.sym)
-            return self._eval_expr(chosen.body)
-        finally:
-            for s in added:
-                self.env.pop(s, None)
+            binds: dict[Sym, Any] = {}
+            if not self._match_pattern(candidate.pattern, scrut, binds):
+                continue
+            added: list[Sym] = []
+            try:
+                for sym, v in binds.items():
+                    self.env.declare(sym, v)
+                    added.append(sym)
+                if candidate.guard is not None and not self._truth(self._eval_expr(candidate.guard)):
+                    continue
+                return self._eval_expr(candidate.body)
+            finally:
+                for s in added:
+                    self.env.pop(s, None)
+        self.fault("E0501", "match 没有覆盖这个值的分支", node.span,
+                   "补上对应分支，或在最后写一个 _ => ...。", node)
+        raise AssertionError("unreachable")
 
     def _truth(self, value: Any) -> bool:
         return bool(value)
@@ -519,9 +754,7 @@ class _Interpreter:
         if isinstance(value, str):
             return f'"{value}"' if quote else value
         if isinstance(value, float):
-            if value == int(value) and abs(value) < 1e16:
-                return f"{value:.1f}"
-            return repr(value)
+            return format_float(value)
         if isinstance(value, list):
             return "[" + ", ".join(self._to_text(v, quote=True) for v in value) + "]"
         if isinstance(value, dict):
@@ -529,7 +762,7 @@ class _Interpreter:
                 f"{self._to_text(k, quote=True)}: {self._to_text(v, quote=True)}"
                 for k, v in value.items())
             return "{" + inner + "}"
-        if isinstance(value, (set, frozenset)):
+        if isinstance(value, YaSet):
             return "{" + ", ".join(self._to_text(v, quote=True) for v in value) + "}"
         if isinstance(value, EnumValue):
             if not value.fields:
@@ -585,7 +818,10 @@ class _Interpreter:
 
         left = self._eval_expr(node.left)
         right = self._eval_expr(node.right)
+        return self._apply_binary(op, left, right, node)
 
+    def _apply_binary(self, op: str, left: Any, right: Any, node: Any) -> Any:
+        """对已求值好的左右操作数做二元运算（也用于复合赋值 += 等）。"""
         if op == "+":
             if isinstance(left, str):
                 return left + right
@@ -693,7 +929,7 @@ class _Interpreter:
         if name in ("HashMap", "Map"):
                 return {}
         if name in ("HashSet", "Set"):
-                return set()
+                return YaSet()
         if name == "command_args":
                 return list(self.args)
         if name == "time_now":
@@ -708,10 +944,14 @@ class _Interpreter:
         if name.startswith("regex_"):
                 pattern = values[0]
                 text = values[1]
+                translated, pattern_err = translate_for_python(pattern)
+                if pattern_err is not None:
+                    return EnumValue("Result", "Err", (pattern_err,))
                 try:
-                    compiled = re.compile(pattern)
-                except re.error as exc:
-                    return EnumValue("Result", "Err", (f"正则表达式无效：{exc}",))
+                    # 公共子集语义：\d、\w、\b 等只认 ASCII，与 JS RegExp(u) 对齐
+                    compiled = re.compile(translated, re.ASCII)
+                except re.error:
+                    return EnumValue("Result", "Err", (REGEX_INVALID,))
                 if name == "regex_matches":
                     return EnumValue("Result", "Ok", (compiled.search(text) is not None,))
                 if name == "regex_find_all":
@@ -753,12 +993,12 @@ class _Interpreter:
                            "Int 是 64 位有符号整数，换一个小一点的数。", node)
             return value
         if name == "to_float":
-            try:
-                return float(recv.strip())
-            except ValueError:
+            parsed = parse_float_text(recv)
+            if parsed is None:
                 self.fault("E0703", f"没法把文本「{recv}」转成小数 Float", span,
                            '确认文本里写的是一个数，例如 "3.14".to_float()；空文本和带字母的文本都转不了。',
                            node)
+            return parsed
         if name == "try_to_int":
             text = recv.strip()
             body = text[1:] if text[:1] in "+-" else text
@@ -769,10 +1009,10 @@ class _Interpreter:
                 return EnumValue("Option", "None")
             return EnumValue("Option", "Some", (value,))
         if name == "try_to_float":
-            try:
-                return EnumValue("Option", "Some", (float(recv.strip()),))
-            except ValueError:
+            parsed = parse_float_text(recv)
+            if parsed is None:
                 return EnumValue("Option", "None")
+            return EnumValue("Option", "Some", (parsed,))
         if name == "try_at":
             idx = args[0]
             if idx < 0 or idx >= len(recv):
@@ -860,6 +1100,16 @@ class _Interpreter:
             if name == "contains":
                 target = self._eval_expr(node.args[0])
                 return any(item == target for item in recv)
+            if name == "sort":
+                return sorted(recv)
+            if name == "sort_by":
+                cmp_fn = self._eval_expr(node.args[0])
+
+                def compare(a: Any, b: Any) -> int:
+                    r = self._call_fnvalue(cmp_fn, [a, b], node.span, node)
+                    return -1 if r < 0 else (1 if r > 0 else 0)
+
+                return sorted(recv, key=cmp_to_key(compare))
             if name == "try_get":
                 idx = self._eval_expr(node.args[0])
                 if idx < 0 or idx >= len(recv):
@@ -898,7 +1148,7 @@ class _Interpreter:
                 recv.clear()
                 return VOID
             raise AssertionError(name)
-        if isinstance(recv, set):
+        if isinstance(recv, YaSet):
             if name == "len":
                 return len(recv)
             if name == "is_empty":
@@ -969,6 +1219,9 @@ class _Interpreter:
             raise AssertionError(name)
         if name == "to_int":
             if isinstance(recv, float):
+                if not math.isfinite(recv):
+                    self.fault("E0709", "无穷大或 NaN 不能转成整数 Int", span,
+                               "先确认小数是有限值（不是 inf、-inf 或 nan），再转成 Int。", node)
                 return int(recv)  # 向 0 截断
             raise AssertionError(name)
         raise AssertionError(name)
@@ -1004,7 +1257,10 @@ def evaluate_function(program: N.Program, fn_name: str, out: Optional[TextIO] = 
             "E0302", f"测试入口函数 {fn_name} 不能有参数", target.span,
             f"把函数头改成 fn {fn_name}() {{ ... }} 的无参数形式。",
         )])
-    interp._call(target, [], Span(1, 1, 1))
+    target_mod = getattr(target.decl, "module", None)
+    with _CallDepthGuard(getattr(target_mod, "display", ""), getattr(target_mod, "source", ""),
+                         target.span):
+        interp._call(target, [], Span(1, 1, 1))
 
 
 def evaluate(program: N.Program, out: Optional[TextIO] = None,

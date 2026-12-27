@@ -32,6 +32,7 @@ from .lex import Token
 
 _TYPE_NAMES = {"Int", "Float", "Bool", "String", "Void"}
 _COMPARE = {"==", "!=", "<", "<=", ">", ">="}
+_ASSIGN_OPS = {"=", "+=", "-=", "*=", "/=", "%="}
 _CONSTRUCTORS = {"Some", "None", "Ok", "Err"}
 
 
@@ -483,7 +484,7 @@ class _Parser:
         if self.at_kw("type") or self.at_kw("use") or self.at_kw("pub"):
             self.error_at(t, "E0203", f"「{t.text}」只能写在文件最外层",
                           "把这条声明挪到所有函数外面。")
-        # 赋值语句： IDENT = expr
+        # 赋值语句：变量 = 值、列表[下标] = 值，以及复合赋值 += -= *= /= %=
         if t.kind == "IDENT" and self.toks[self.i + 1].kind == "=":
             target = self.advance()
             self.advance()  # =
@@ -492,6 +493,14 @@ class _Parser:
             ref = N.VarRef(_sp(target), target.text)
             return N.Assign(_sp(target), ref, value)
         expr = self.parse_expr()
+        if self.cur().kind in _ASSIGN_OPS:
+            op_tok = self.advance()
+            if not isinstance(expr, (N.VarRef, N.IndexExpr)):
+                self.error_at(op_tok, "E0201", "赋值号左边必须是变量或列表元素",
+                              "写成 名字 = 值、名字 += 值 或 列表[下标] = 值 的形式。")
+            value = self.parse_expr()
+            self._optional_semicolon()
+            return N.Assign(expr.span, expr, value, op_tok.text)
         self._optional_semicolon()
         return N.ExprStmt(expr.span, expr)
 
@@ -502,7 +511,28 @@ class _Parser:
     def parse_var_decl(self) -> N.VarDecl:
         kw = self.advance()
         mutable = kw.text == "var"
+        if not mutable and self.cur().kind == "KEYWORD" and self.cur().text in _CONSTRUCTORS \
+                and self.toks[self.i + 1].kind == "(":
+            self.error_at(self.cur(), "E0201", f"let 不能解构 {self.cur().text}(...) 这样的枚举构造器",
+                          f"枚举值可能匹配失败，改用 match：match 值 {{ {self.cur().text}(v) => ..., _ => ... }}；"
+                          "let 解构只支持记录类型，例如 let Point { x, y } = p。")
+        if not mutable and self.at("["):
+            self.error_at(self.cur(), "E0201", "let 不能解构列表模式",
+                          "列表长度可能不匹配，改用 match：match 列表 { [a, b] => ..., _ => ... }；"
+                          "let 解构只支持记录类型，例如 let Point { x, y } = p。")
         name = self._expect_name("变量名")
+        if not mutable and name.kind == "IDENT" and self.at("{"):
+            # let 解构：let Point { x, y } = 值
+            pattern = self._parse_record_pattern(name)
+            if not self.at("="):
+                self.error_at(self.cur(), "E0201", "let 解构后面还没有写 = 和要解构的值",
+                              "写成 let 类型名 { 字段, ... } = 值 的形式，例如 let Point { x, y } = p。")
+            self.advance()  # =
+            if self.at("}") or self.at("EOF"):
+                self.error_at(self.prev(), "E0201", "等号 = 后面缺少要解构的值", "在 = 后面写上一个记录值。")
+            value = self.parse_expr()
+            self._optional_semicolon()
+            return N.LetDestructure(_sp(kw), pattern, value)
         annotation = None
         annotation_span = None
         if self.at(":"):
@@ -601,8 +631,15 @@ class _Parser:
     def parse_postfix(self) -> N.Node:
         node = self.parse_primary()
         while (self.at(".") or self.at("?") or self.at("(")
+               or (self.at("[") and self.cur().line == self.prev().line)
                or (self.cur().kind == "IDENT" and self.cur().text == "with"
                    and self.toks[self.i + 1].kind == "{")):
+            if self.at("["):
+                lb = self.advance()
+                index = self.parse_expr()
+                self.expect("]", "右方括号 ]", "下标访问写成 xs[0]，取出元素后要补上 ]。")
+                node = N.IndexExpr(_sp(lb), node, index)
+                continue
             if self.at("("):
                 args = self.parse_args()
                 node = N.CallExpr(node.span, node, args)
@@ -637,9 +674,15 @@ class _Parser:
                 self.error_at(name, "E0201", "点号 . 后面应该写方法名或字段名，例如 fruits.len() 或 p.name",
                               "写成 值.方法名(参数) 或 记录.字段名 的形式。")
             self.advance()
+            type_args = []
+            type_args_span = None
+            if self.at("<"):
+                got = self._try_type_args()
+                if got is not None:
+                    type_args, type_args_span = got
             if self.at("("):
                 # 模块限定记录构造：text.Person(name: "小芽", age: 3)
-                if (isinstance(node, N.VarRef)
+                if (not type_args and isinstance(node, N.VarRef)
                         and self.i + 2 < len(self.toks)
                         and self.toks[self.i + 1].kind == "IDENT"
                         and self.toks[self.i + 2].kind == ":"):
@@ -647,7 +690,10 @@ class _Parser:
                     node = self._record_lit(name, type_text)
                 else:
                     args = self.parse_args()
-                    node = N.MethodCall(Span(dot.line, dot.column, 1), node, name.text, _sp(name), args)
+                    call = N.MethodCall(Span(dot.line, dot.column, 1), node, name.text, _sp(name), args)
+                    call.type_args = type_args
+                    call.type_args_span = type_args_span
+                    node = call
             else:
                 node = N.FieldAccess(Span(dot.line, dot.column, 1), node, name.text, _sp(name))
         return node
@@ -698,14 +744,26 @@ class _Parser:
             return self.parse_list()
         if t.kind == "IDENT":
             self.advance()
+            type_args: list[str] = []
+            type_args_span: Span | None = None
+            if self.at("<"):
+                got = self._try_type_args()
+                if got is not None:
+                    type_args, type_args_span = got
             if self.at("("):
                 # 记录构造：名字(字段: 值, ...)
-                if (self.i + 2 < len(self.toks)
+                if (not type_args and self.i + 2 < len(self.toks)
                         and self.toks[self.i + 1].kind == "IDENT"
                         and self.toks[self.i + 2].kind == ":"):
                     return self._record_lit(t)
                 args = self.parse_args()
-                return N.Call(_sp(t), t.text, _sp(t), args)
+                call = N.Call(_sp(t), t.text, _sp(t), args)
+                call.type_args = type_args
+                call.type_args_span = type_args_span
+                return call
+            if type_args:
+                self.error_at(t, "E0201", f"「{t.text}<...>」后面要跟调用括号 (",
+                              f"显式泛型实参只用于调用，写成 {t.text}<类型>(参数) 的形式。")
             return N.VarRef(_sp(t), t.text)
         if t.kind == "(":
             self.advance()
@@ -742,6 +800,34 @@ class _Parser:
             ret, ret_span = self._parse_type()
         body = self.parse_block()
         return N.LambdaExpr(_sp(kw), params, ret, ret_span, body)
+
+    def _try_type_args(self) -> tuple[list[str], Span] | None:
+        """尝试解析调用处的显式泛型实参 name<Int, String>(...)；不是这种写法就原样回退。"""
+        save = self.i
+        try:
+            lt = self.advance()  # <
+            if self.at(">"):
+                return None
+            texts: list[str] = []
+            while True:
+                text, _ = self._parse_type()
+                texts.append(text)
+                if self.at(","):
+                    self.advance()
+                    continue
+                break
+            if not self.at(">"):
+                self.i = save
+                return None
+            gt = self.advance()
+            if not self.at("("):
+                self.i = save
+                return None
+            span = Span(lt.line, lt.column, gt.column + gt.length - lt.column)
+            return texts, span
+        except CompileError:
+            self.i = save
+            return None
 
     def _record_lit(self, name_tok: Token, type_name: str | None = None) -> N.RecordLit:
         self.expect("(", "左括号 (")
@@ -792,69 +878,122 @@ class _Parser:
         return N.MatchExpr(_sp(kw), scrutinee, arms)
 
     def parse_arm(self) -> N.MatchArm:
-        t = self.cur()
-        bindings: list[N.Param] = []
-        literal_value: Any = None
-        pattern_kind = "ctor"
-        pattern_text = t.text
-        pattern_span = _sp(t)
-
-        is_negative_num = (t.kind == "-" and self.toks[self.i + 1].kind in ("INT", "FLOAT"))
-        if t.kind in ("INT", "FLOAT", "STRING") or is_negative_num or (
-            t.kind == "KEYWORD" and t.text in ("true", "false")
-        ):
-            pattern_kind = "literal"
-            first = self.advance()
-            if is_negative_num:
-                num = self.advance()
-                literal_value = -num.value
-                pattern_text = first.text + num.text
-                last = num
-            else:
-                if t.kind == "INT" or t.kind == "FLOAT":
-                    literal_value = t.value
-                elif t.kind == "STRING":
-                    sl = self._string_lit(t)
-                    if any(part[0] != "text" for part in sl.parts):
-                        self.error_at(t, "E0201", "match 的文本字面量模式里不能写 {…} 插值",
-                                      "改成固定的文本字面量，或先把变量算出来放进分支体。")
-                    literal_value = "".join(part[1] for part in sl.parts)
-                else:
-                    literal_value = t.text == "true"
-                pattern_text = first.text
-                last = first
-            pattern_span = Span(first.line, first.column,
-                                last.column + last.length - first.column)
-            pname = first
-        elif t.kind == "IDENT" and t.text == "_":
-            pname = self.advance()
-        elif (t.kind == "IDENT"
-              or (t.kind == "KEYWORD" and t.text in _CONSTRUCTORS)):
-            pname = self.advance()
-            pattern_text = pname.text
-            if self.at("("):
-                self.advance()
-                if not self.at(")"):
-                    while True:
-                        b = self._expect_name("绑定名")
-                        bindings.append(N.Param(_sp(b), b.text, _sp(b), "", _sp(b)))
-                        if self.at(","):
-                            self.advance()
-                            continue
-                        break
-                self.expect(")", "右括号 )", "模式里的绑定名写完后要补上 )。")
-        else:
-            self.error_at(t, "E0201", f"这里应该写一个模式（构造器名、字面量或 _），却遇到了{self._describe(t)}",
-                          "例如 Some(v) => ...、\"文本\" => ...、1 => ... 或 _ => ...。")
-            raise AssertionError("unreachable")
-        self.expect("=>", "箭头 =>", "模式后面要写 =>，再接分支的结果。")
+        start = self.cur()
+        pattern = self.parse_pattern()
+        guard = None
+        if self.at_kw("if"):
+            self.advance()
+            guard = self.parse_expr()
+        self.expect("=>", "箭头 =>", "模式后面要写 =>，再接分支的结果；带条件时写成 模式 if 条件 => 结果。")
         if self.at("{"):
             body: Any = self.parse_block()
         else:
             body = self.parse_expr()
         self._optional_semicolon()
-        return N.MatchArm(pattern_span, pattern_text, pattern_span, bindings, body,
-                          pattern_kind=pattern_kind, literal=literal_value)
+        return N.MatchArm(_sp(start), pattern, body, guard)
+
+    def parse_pattern(self) -> N.Pattern:
+        t = self.cur()
+        is_negative_num = (t.kind == "-" and self.toks[self.i + 1].kind in ("INT", "FLOAT"))
+        if t.kind in ("INT", "FLOAT", "STRING") or is_negative_num or (
+            t.kind == "KEYWORD" and t.text in ("true", "false")
+        ):
+            first = self.advance()
+            if is_negative_num:
+                num = self.advance()
+                value: Any = -num.value
+                kind = "Int" if num.kind == "INT" else "Float"
+                text = first.text + num.text
+                last = num
+            else:
+                if t.kind == "INT":
+                    value, kind = t.value, "Int"
+                elif t.kind == "FLOAT":
+                    value, kind = t.value, "Float"
+                elif t.kind == "STRING":
+                    kind = "String"
+                    sl = self._string_lit(t)
+                    if any(part[0] != "text" for part in sl.parts):
+                        self.error_at(t, "E0201", "match 的文本字面量模式里不能写 {…} 插值",
+                                      "改成固定的文本字面量，或先把变量算出来放进分支体。")
+                    value = "".join(part[1] for part in sl.parts)
+                else:
+                    kind = "Bool"
+                    value = t.text == "true"
+                text = first.text
+                last = first
+            span = Span(first.line, first.column, last.column + last.length - first.column)
+            return N.LiteralPattern(span, kind, value, text)
+        if t.kind == "[":
+            lb = self.advance()
+            items: list[N.Pattern] = []
+            if not self.at("]"):
+                while True:
+                    items.append(self.parse_pattern())
+                    if self.at(","):
+                        self.advance()
+                        if self.at("]"):
+                            break
+                        continue
+                    break
+            self.expect("]", "右方括号 ]", "列表模式写完后要补上 ]，例如 [a, b] 或 []。")
+            return N.ListPattern(_sp(lb), items)
+        if t.kind == "IDENT" and t.text == "_":
+            self.advance()
+            return N.WildcardPattern(_sp(t))
+        if t.kind == "IDENT" or (t.kind == "KEYWORD" and t.text in _CONSTRUCTORS):
+            self.advance()
+            if t.kind == "IDENT" and self.at("{"):
+                return self._parse_record_pattern(t)
+            is_ctor = (t.kind == "KEYWORD" or t.text[:1].isupper() or self.at("("))
+            if not is_ctor:
+                # 小写开头的名字：变量绑定（匹配任意值）
+                return N.BindPattern(_sp(t), t.text, _sp(t))
+            args: list[N.Pattern] = []
+            has_parens = False
+            if self.at("("):
+                has_parens = True
+                self.advance()
+                if not self.at(")"):
+                    while True:
+                        args.append(self.parse_pattern())
+                        if self.at(","):
+                            self.advance()
+                            continue
+                        break
+                self.expect(")", "右括号 )", "模式里的子模式写完后要补上 )。")
+            return N.CtorPattern(_sp(t), t.text, _sp(t), args, has_parens)
+        self.error_at(t, "E0201",
+                      f"这里应该写一个模式（构造器名、记录名、字面量、变量绑定或 _），却遇到了{self._describe(t)}",
+                      "例如 Some(v) => ...、Point { x, y } => ...、\"文本\" => ...、1 => ...、n if n > 0 => ... 或 _ => ...。")
+        raise AssertionError("unreachable")
+
+    def _parse_record_pattern(self, name_tok: Token) -> N.RecordPattern:
+        """解析记录模式：Point { x, y } 或 Point { x: 子模式, y }。"""
+        self.expect("{", "左花括号 {", "记录模式写成 类型名 { 字段, ... }。")
+        fields: list[tuple[str, Span, N.Pattern]] = []
+        if not self.at("}"):
+            while True:
+                fname = self._expect_name("字段名")
+                if self.at(":"):
+                    self.advance()
+                    sub = self.parse_pattern()
+                elif fname.text == "_":
+                    sub = N.WildcardPattern(_sp(fname))
+                else:
+                    sub = N.BindPattern(_sp(fname), fname.text, _sp(fname))
+                fields.append((fname.text, _sp(fname), sub))
+                if self.at(","):
+                    self.advance()
+                    if self.at("}"):
+                        break
+                    continue
+                break
+        self.expect("}", "右花括号 }", "记录模式的字段写完后要补上 }，例如 Point { x, y }。")
+        if not fields:
+            self.error_at(name_tok, "E0201", "记录模式至少要写一个字段",
+                          "写成 Point { x, y } 取出字段；不需要的字段写 _，例如 Point { x, y: _ }。")
+        return N.RecordPattern(_sp(name_tok), name_tok.text, _sp(name_tok), fields)
 
     def _string_lit(self, tok: Token) -> N.StringLit:
         parts: list[tuple] = []

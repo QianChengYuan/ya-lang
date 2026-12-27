@@ -473,6 +473,10 @@ class _Resolver:
                 self.loop_depth -= 1
                 self.scopes.pop()
             return
+        if isinstance(node, N.LetDestructure):
+            self._resolve_expr(node.value)
+            self._resolve_pattern(node.pattern)
+            return
         if isinstance(node, N.ExprStmt):
             self._resolve_expr(node.expr)
             return
@@ -492,6 +496,11 @@ class _Resolver:
 
     def _resolve_assign(self, node: N.Assign) -> None:
         ref = node.target
+        if isinstance(ref, N.IndexExpr):
+            # 列表元素赋值 xs[i] = v 与 .set 一样属于浅不可变允许的原地修改，不受 let/var 限制
+            self._resolve_expr(ref.receiver)
+            self._resolve_expr(ref.index)
+            return
         sym = self.lookup(ref.name)
         if sym is None:
             self.fail("E0401", f"名字「{ref.name}」还没有声明，不能给它赋值", ref.span, self._suggest(ref.name))
@@ -569,6 +578,36 @@ class _Resolver:
                   f"检查 {imp.display} 里的 pub fn 和 pub type 声明。")
         raise AssertionError("unreachable")
 
+    # ---- 模式 ----
+
+    def _resolve_pattern(self, pat: N.Pattern) -> None:
+        if isinstance(pat, (N.WildcardPattern, N.LiteralPattern)):
+            return
+        if isinstance(pat, N.BindPattern):
+            sym = Sym(pat.name, "let", pat.name_span, ty="", mutable=False)
+            pat.sym = sym
+            self._declare_param_or_local(sym, "绑定名")
+            return
+        if isinstance(pat, N.CtorPattern):
+            for sub in pat.args:
+                self._resolve_pattern(sub)
+            return
+        if isinstance(pat, N.ListPattern):
+            for sub in pat.items:
+                self._resolve_pattern(sub)
+            return
+        if isinstance(pat, N.RecordPattern):
+            pat.type_info = self._lookup_type(pat.type_name, pat.name_span)
+            seen: set[str] = set()
+            for fname, fspan, sub in pat.fields:
+                if fname in seen:
+                    self.fail("E0402", f"记录模式里字段「{fname}」重复写了", fspan,
+                              "每个字段只写一次。")
+                seen.add(fname)
+                self._resolve_pattern(sub)
+            return
+        raise AssertionError(f"未处理的模式节点：{type(pat).__name__}")
+
     # ---- 表达式 ----
 
     def _resolve_expr(self, node: Any) -> None:
@@ -610,6 +649,10 @@ class _Resolver:
         if isinstance(node, N.FieldAccess):
             self._resolve_expr(node.receiver)
             return
+        if isinstance(node, N.IndexExpr):
+            self._resolve_expr(node.receiver)
+            self._resolve_expr(node.index)
+            return
         if isinstance(node, N.RecordLit):
             node.type_info = self._lookup_type(node.type_name, node.name_span)
             for _, _, value in node.fields:
@@ -625,13 +668,16 @@ class _Resolver:
             for arm in node.arms:
                 self.scopes.append({})
                 try:
-                    for b in arm.bindings:
-                        sym = Sym(b.name, "let", b.name_span, ty="", mutable=False)
-                        b.sym = sym
-                        self._declare_param_or_local(sym, "绑定名")
+                    self._resolve_pattern(arm.pattern)
+                    if arm.guard is not None:
+                        self._resolve_expr(arm.guard)
                     self._resolve_expr(arm.body)
                 finally:
                     self.scopes.pop()
+            return
+        if isinstance(node, N.LetDestructure):
+            self._resolve_expr(node.value)
+            self._resolve_pattern(node.pattern)
             return
         if isinstance(node, N.Call):
             if node.qualifier is not None:

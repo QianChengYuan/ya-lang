@@ -503,6 +503,9 @@ class _Checker:
         if isinstance(node, N.VarDecl):
             self._check_var_decl(node)
             return "Void"
+        if isinstance(node, N.LetDestructure):
+            self._check_let_destructure(node)
+            return "Void"
         if isinstance(node, N.Assign):
             self._check_assign(node)
             return "Void"
@@ -561,20 +564,85 @@ class _Checker:
         node.ty = "Void"
 
     def _check_assign(self, node: N.Assign) -> None:
-        sym = node.target.sym
+        target = node.target
+        if isinstance(target, N.IndexExpr):
+            self._check_index_assign(node)
+            return
+        sym = target.sym
         if sym is None or sym.ty is None:
             self.type_of(node.value)
             return
-        vt = self.type_of(node.value, expected=sym.ty)
-        if not self.same_type(vt, sym.ty):
+        if node.op == "=":
+            vt = self.type_of(node.value, expected=sym.ty)
+            if vt not in ("Error", "Never") and not self.same_type(vt, sym.ty):
+                self.fail(
+                    "E0301",
+                    f"{target.name} 是 {human(sym.ty)}，不能把 {human(vt)} 赋给它",
+                    node.value.span,
+                    f"把右边的值改成 {sym.ty}；芽语言不做隐式转换。",
+                    (Related(sym.span, f"{target.name} 的类型是 {sym.ty}"),),
+                )
+        else:
+            # 复合赋值 x += e 等价于 x = x + e，复用算术检查给出同样的中文诊断
+            rt = self.type_of(node.value)
+            fake = N.Binary(node.span, node.op[:-1], target, node.value)
+            self._check_arith(fake, node.op[:-1], sym.ty, rt)
+        node.ty = "Void"
+
+    def _check_index_assign(self, node: N.Assign) -> None:
+        target = node.target
+        rty = self.type_of(target.receiver)
+        ity = self.type_of(target.index)
+        if ity != "Error" and ity != "Int":
+            self.fail("E0301", f"下标必须是 Int，这里却是 {human(ity)}", target.index.span,
+                      "列表下标从 0 开始，用整数表示，例如 xs[0]。")
+        if rty == "Error" or ity == "Error":
+            self.type_of(node.value)
+            node.ty = "Void"
+            return
+        base, args = split_generic(rty)
+        if base != "List" or not args:
             self.fail(
                 "E0301",
-                f"{node.target.name} 是 {human(sym.ty)}，不能把 {human(vt)} 赋给它",
-                node.value.span,
-                f"把右边的值改成 {sym.ty}；芽语言不做隐式转换。",
-                (Related(sym.span, f"{node.target.name} 的类型是 {sym.ty}"),),
+                f"不能用下标给 {human(rty)} 赋值",
+                node.span,
+                "只有列表元素可以写成 xs[i] = 值或 xs[i] += 值；文本不可修改，映射请用 map.insert(key, value)。",
             )
+        elem = args[0]
+        if node.op == "=":
+            vt = self.type_of(node.value, expected=elem)
+            if vt not in ("Error", "Never") and not self.same_type(vt, elem):
+                self.fail(
+                    "E0301",
+                    f"列表元素是 {human(elem)}，不能把 {human(vt)} 赋给它",
+                    node.value.span, f"把右边的值改成 {elem}；芽语言不做隐式转换。",
+                )
+        else:
+            rt = self.type_of(node.value)
+            fake = N.Binary(node.span, node.op[:-1], target, node.value)
+            self._check_arith(fake, node.op[:-1], elem, rt)
         node.ty = "Void"
+
+    def _check_index(self, node: N.IndexExpr) -> str:
+        recv = self.type_of(node.receiver)
+        idx = self.type_of(node.index)
+        if idx != "Error" and idx != "Int":
+            self.fail("E0301", f"下标必须是 Int，这里却是 {human(idx)}", node.index.span,
+                      "列表和文本的下标从 0 开始，用整数表示，例如 xs[0]。")
+        if recv == "Error" or idx == "Error":
+            return "Error"
+        base, args = split_generic(recv)
+        if base == "List" and args:
+            return args[0]
+        if recv == "String":
+            return "String"
+        self.fail(
+            "E0301",
+            f"只有列表和文本可以用下标取值，这里却是 {human(recv)}",
+            node.span,
+            "列表写 xs[i]，文本写 s[i]（得到单个字符组成的 String）；映射请用 map.get(key) 或 map.contains_key(key)。",
+        )
+        raise AssertionError("unreachable")
 
     def _check_return(self, node: N.ReturnStmt) -> None:
         if not self.in_function:
@@ -642,10 +710,22 @@ class _Checker:
             if t == "Error":
                 sym.ty = "Error"
                 return
-            if not is_list(t):
-                self.fail("E0301", f"for 只能遍历区间或列表，这里却是 {human(t)}", iterable.span,
-                          "写成 for i in 1..=10 { ... } 或 for x in 列表 { ... } 的形式。")
-            sym.ty = list_elem(t)
+            if is_list(t):
+                sym.ty = list_elem(t)
+            elif t == "String":
+                # 逐字符遍历：每次得到一个单字符组成的 String
+                sym.ty = "String"
+            elif split_generic(t)[0] == "HashMap" and len(split_generic(t)[1]) == 2:
+                # 遍历映射得到键（按插入顺序），需要值时再 map.get(key)
+                sym.ty = split_generic(t)[1][0]
+            elif split_generic(t)[0] == "HashSet" and len(split_generic(t)[1]) == 1:
+                sym.ty = split_generic(t)[1][0]
+            else:
+                self.fail(
+                    "E0301", f"for 可以遍历区间、列表、文本、HashMap（按键）或 HashSet（按元素），这里却是 {human(t)}",
+                    iterable.span,
+                    "写成 for i in 1..=10 { ... }、for x in 列表 { ... }、for ch in 文本 { ... } 或 for k in 映射 { ... }。",
+                )
         self.loop_depth += 1
         try:
             self._check_block(node.body, value=False)
@@ -705,6 +785,8 @@ class _Checker:
             return self._check_record_update(node)
         if isinstance(node, N.FieldAccess):
             return self._check_field_access(node)
+        if isinstance(node, N.IndexExpr):
+            return self._check_index(node)
         raise AssertionError(f"未处理的表达式节点：{type(node).__name__}")
 
     def _check_try(self, node: N.TryExpr) -> str:
@@ -844,6 +926,10 @@ class _Checker:
         if ctor == "Some":
             want = self._expected_generic(expected, "Option")
             inner_want = want[0] if want else None
+            # 泛型调用占位（TV#...）先按实参自身推断，交给调用方 _unify 绑定
+            placeholder = inner_want is not None and "TV#" in inner_want
+            if placeholder:
+                inner_want = None
             if len(node.args) != 1:
                 self.fail("E0302", f"Some 需要 1 个参数，这里给了 {len(node.args)} 个", node.span,
                           "写成 Some(值) 的形式。")
@@ -870,7 +956,12 @@ class _Checker:
                 self.fail("E0302", f"{ctor} 需要 1 个参数，这里给了 {len(node.args)} 个", node.span,
                           f"写成 {ctor}(值) 的形式。")
             inner_want = want[0] if ctor == "Ok" else want[1]
-            got = self.type_of(node.args[0], expected=inner_want)
+            placeholder = "TV#" in inner_want
+            got = self.type_of(node.args[0], expected=None if placeholder else inner_want)
+            if placeholder:
+                if ctor == "Ok":
+                    return make_generic("Result", [got, want[1]])
+                return make_generic("Result", [want[0], got])
             if not self.same_type(got, inner_want):
                 self.fail("E0301", f"{ctor} 里应该是 {human(inner_want)}，这里却是 {human(got)}",
                           node.args[0].span, f"把值改成 {inner_want}，或修改 Result 的类型标注。")
@@ -901,77 +992,204 @@ class _Checker:
                           "同一个列表里的元素必须类型一致；芽语言不做隐式转换，先统一类型再放进列表。")
         return make_generic("List", [first])
 
+    def _check_let_destructure(self, node: N.LetDestructure) -> None:
+        vt = self.type_of(node.value)
+        if vt == "Void":
+            self.fail("E0301", "等号右边没有产生值，不能用它来解构", node.value.span,
+                      "print(...) 这类调用只有输出、没有结果；把解构和输出分开写。")
+        if vt == "Never":
+            self.fail("E0301", "等号右边的表达式不会算出值，不能用来解构", node.value.span,
+                      "换一个能算出结果的表达式。")
+        pat = node.pattern
+        if not self._check_pattern(pat, vt):
+            self.fail("E0312", "let 解构的模式必须一定能匹配，这里的子模式可能匹配失败",
+                      pat.span,
+                      "记录模式里嵌套字面量或枚举构造器时请改用 match；let 只支持记录字段、嵌套记录和变量绑定。")
+        node.ty = "Void"
+
+    def _check_pattern(self, pat: N.Pattern, ty: str) -> bool:
+        """检查一个模式能否匹配类型 ty 的值；返回该模式是否一定匹配（不可失败）。"""
+        if isinstance(pat, N.WildcardPattern):
+            pat.irrefutable = True  # type: ignore[attr-defined]
+            return True
+        if isinstance(pat, N.BindPattern):
+            if pat.sym is not None:
+                pat.sym.ty = ty
+            pat.irrefutable = True  # type: ignore[attr-defined]
+            return True
+        if isinstance(pat, N.LiteralPattern):
+            pat.irrefutable = False  # type: ignore[attr-defined]
+            if ty == "Error":
+                return False
+            if not self.same_type(pat.kind, ty):
+                self.fail("E0312", f"字面量模式是 {human(pat.kind)}，而被匹配的是 {human(ty)}",
+                          pat.span, f"把模式改成 {human(ty)} 字面量，或改成对应的变量类型。")
+            return False
+        if isinstance(pat, N.CtorPattern):
+            pat.irrefutable = False  # type: ignore[attr-defined]
+            variants = self.enum_variants(ty, pat.span)
+            if variants is None:
+                if ty == "Error":
+                    for sub in pat.args:
+                        self._check_pattern(sub, "Error")
+                    return False
+                if is_list(ty):
+                    hint = "列表请写列表模式，如 []、[a]、[a, b]；或写 _ => ... 兜底。"
+                else:
+                    hint = f"写 {ty} 对应的字面量模式（如 1 => ...、\"文本\" => ...）、记录模式或 _ => ...。"
+                self.fail("E0312", f"{human(ty)} 值不能用构造器模式「{pat.name}」匹配", pat.span, hint)
+            if pat.name not in variants:
+                names = "、".join(sorted(variants))
+                self.fail("E0312", f"模式「{pat.name}」不属于被匹配的枚举类型 {human(ty)}", pat.span,
+                          f"这个类型可用的构造器是：{names}。")
+            field_types = variants[pat.name]
+            if len(pat.args) != len(field_types):
+                shown = (f"{pat.name}(" + ", ".join(f"v{j + 1}" for j in range(len(field_types))) + ")"
+                         if field_types else pat.name)
+                self.fail("E0302",
+                          f"模式「{pat.name}」有 {len(field_types)} 个字段，这里写了 {len(pat.args)} 个子模式",
+                          pat.span, f"写成 {shown} => ... 来匹配全部字段（不需要取出的字段写 _）。")
+            all_irref = True
+            for sub, ft in zip(pat.args, field_types):
+                if not self._check_pattern(sub, ft):
+                    all_irref = False
+            # 只有「该枚举只有一个构造器，且子模式都一定匹配」时，构造器模式本身才一定匹配
+            irref = len(variants) == 1 and all_irref
+            pat.irrefutable = irref  # type: ignore[attr-defined]
+            return irref
+        if isinstance(pat, N.ListPattern):
+            pat.irrefutable = False  # type: ignore[attr-defined]
+            if ty == "Error":
+                for sub in pat.items:
+                    self._check_pattern(sub, "Error")
+                return False
+            if not is_list(ty):
+                self.fail("E0312", f"列表模式 [ ... ] 只能匹配列表，这里却是 {human(ty)}", pat.span,
+                          "列表模式如 []、[a]、[first, second]，列表长度必须完全一致；"
+                          "其他类型请用字面量、构造器、记录模式或 _。")
+            elem = list_elem(ty)
+            for sub in pat.items:
+                self._check_pattern(sub, elem)
+            return False
+        if isinstance(pat, N.RecordPattern):
+            pat.irrefutable = True  # type: ignore[attr-defined]
+            ti = pat.type_info
+            if ti is None or ti.kind != "record":
+                if ty == "Error":
+                    for _, _, sub in pat.fields:
+                        self._check_pattern(sub, "Error")
+                    return True
+                self.fail("E0304", f"未知的记录类型「{pat.type_name}」", pat.span,
+                          "记录模式只能匹配用 type 名字 = { 字段: 类型, ... } 声明的记录类型。")
+            if ti.type_params:
+                self.fail("E0302", f"记录模式暂不支持泛型记录类型 {ti.name}", pat.span,
+                          "先用变量接住记录，再用 p.字段名 逐个取出。")
+            rec_ty = Session.qualify(self.module, ti)
+            if ty != "Error" and not self.same_type(rec_ty, ty):
+                self.fail("E0312", f"记录模式 {ti.name} 不能匹配 {human(ty)}", pat.span,
+                          f"被匹配的值必须是 {ti.name} 类型；检查类型是否写错。")
+            raw_fields = self.record_fields(ti)
+            all_irref = True
+            for fname, fspan, sub in pat.fields:
+                if fname not in raw_fields:
+                    self.fail("E0311", f"类型 {ti.name} 上没有名叫「{fname}」的字段", fspan,
+                              f"可用的字段有：{'、'.join(sorted(raw_fields))}。")
+                if not self._check_pattern(sub, raw_fields[fname]):
+                    all_irref = False
+            pat.irrefutable = all_irref  # type: ignore[attr-defined]
+            return all_irref
+        raise AssertionError(f"未处理的模式节点：{type(pat).__name__}")
+
     def _check_match(self, node: N.MatchExpr, expected: Optional[str], need_value: bool) -> str:
         st = self.type_of(node.scrutinee)
         if st == "Error":
             return "Error"
         variants = self.enum_variants(st, node.scrutinee.span)
         value_match = st in ("Int", "Float", "String", "Bool")
-        if variants is None and not value_match:
-            self.fail("E0503", f"match 目前只支持枚举、Option、Result、Int、Float、String、Bool，这里却是 {human(st)}",
+        list_match = is_list(st)
+        rec_ti = (Session.lookup_type(self.module, split_generic(st)[0])
+                  if self.module is not None else None)
+        is_record = rec_ti is not None and rec_ti.kind == "record"
+        if variants is None and not value_match and not is_record and not list_match:
+            self.fail("E0503", f"match 目前只支持枚举、Option、Result、Int、Float、String、Bool，"
+                      f"以及记录类型和列表，这里却是 {human(st)}",
                       node.scrutinee.span,
-                      "对枚举/Option/Result 写构造器分支，或对 String、Int、Float、Bool 写字面量分支并补 _ 兜底。")
-        covered: set[str] = set()
+                      "对枚举/Option/Result 写构造器分支，对记录写 Point { x, y } 分支，对列表写 [a, b] 分支，"
+                      "或对 String、Int、Float、Bool 写字面量分支并补 _ 兜底。")
+        covered: set[str] = set()        # 已由「一定匹配」的无条件分支覆盖的构造器
+        seen_variants: set[str] = set()  # 写过的所有无条件构造器分支（含嵌套可失败模式）
         covered_literals: set[tuple[str, Any]] = set()
+        rows: list[list[Any]] = []       # 无条件分支的模式矩阵，用于穷尽性检查
         wildcard = False
         branch_expected = expected
         result = "Never"
         for i, arm in enumerate(node.arms):
             is_last = i == len(node.arms) - 1
-            if arm.pattern_name == "_" and arm.pattern_kind != "literal":
-                if not is_last:
-                    self.fail("E0502", "match 的 _ 通配分支必须放在最后", arm.pattern_span,
-                              "把 _ => ... 挪到所有分支的末尾，后面的分支永远不会被执行。")
-                if arm.bindings:
-                    self.fail("E0502", "_ 通配分支不能绑定字段", arm.pattern_span,
-                              "写 _ => ...；要取出字段就写具体的构造器名。")
-                wildcard = True
-            elif arm.pattern_kind == "literal":
+            pat = arm.pattern
+            guarded = arm.guard is not None
+            irrefutable = self._check_pattern(pat, st)
+            if not guarded:
+                rows.append([pat])
+            if guarded:
+                cond_ty = self.type_of(arm.guard, expected="Bool")
+                if cond_ty not in ("Error", "Never") and not self.same_type(cond_ty, "Bool"):
+                    self.fail("E0301", f"分支条件 if 后面必须是 Bool，这里却是 {human(cond_ty)}",
+                              arm.guard.span,
+                              "写成 模式 if 条件 => 结果 的形式，例如 n if n > 0 => ...。")
+            if isinstance(pat, (N.WildcardPattern, N.BindPattern)):
+                if not guarded:
+                    if not is_last:
+                        what = "_" if isinstance(pat, N.WildcardPattern) else f"变量绑定「{pat.name}」"
+                        self.fail("E0502", f"match 的 {what} 分支会匹配所有值，必须放在最后", pat.span,
+                                  "把兜底分支挪到所有分支的末尾，后面的分支永远不会被执行。")
+                    wildcard = True
+            elif isinstance(pat, N.LiteralPattern):
+                if not guarded:
+                    key = (pat.kind, pat.value)
+                    if key in covered_literals:
+                        self.fail("E0502", f"字面量分支「{pat.text}」重复了，后面的永远走不到",
+                                  pat.span, "每个字面量只写一次；其余情况用 _ 分支兜底。")
+                    covered_literals.add(key)
+            elif isinstance(pat, N.CtorPattern):
                 if variants is not None:
-                    self.fail("E0312", f"不能用字面量「{arm.pattern_name}」匹配枚举类型 {human(st)}",
-                              arm.pattern_span, "枚举请写具体的分支名，例如 Circle(r) => ... 或 _ => ...。")
-                lit_ty = _literal_type(arm.literal)
-                if not self.same_type(lit_ty, st):
-                    self.fail("E0312", f"字面量模式是 {human(lit_ty)}，而被匹配的是 {human(st)}",
-                              arm.pattern_span, f"把模式改成 {human(st)} 字面量，或改成对应的变量类型。")
-                key = (lit_ty, arm.literal)
-                if key in covered_literals:
-                    self.fail("E0502", f"字面量分支「{arm.pattern_name}」重复了，后面的永远走不到",
-                              arm.pattern_span, "每个字面量只写一次；其余情况用 _ 分支兜底。")
-                covered_literals.add(key)
-            else:
-                if variants is None:
-                    self.fail("E0312", f"{human(st)} 值不能用构造器模式「{arm.pattern_name}」匹配",
-                              arm.pattern_span, f"写 {st} 对应的字面量模式（如 1 => ...、\"文本\" => ...），或写 _ => ...。")
-                if arm.pattern_name not in variants:
-                    names = "、".join(sorted(variants))
-                    self.fail("E0312", f"模式「{arm.pattern_name}」不属于被匹配的枚举类型 {human(st)}",
-                              arm.pattern_span,
-                              f"这个类型可用的构造器是：{names}。")
-                if arm.pattern_name in covered:
-                    self.fail("E0502", f"分支「{arm.pattern_name}」重复了，后面的永远走不到",
-                              arm.pattern_span,
-                              "每个构造器只写一次；想兜底请在最后写一个 _ 分支。")
-                covered.add(arm.pattern_name)
-                field_types = variants[arm.pattern_name]
-                if len(arm.bindings) != len(field_types):
-                    shown = (f"{arm.pattern_name}(" + ", ".join(f"v{j + 1}" for j in range(len(field_types))) + ")"
-                             if field_types else arm.pattern_name)
-                    self.fail("E0302",
-                              f"模式「{arm.pattern_name}」有 {len(field_types)} 个字段，这里却绑定了 {len(arm.bindings)} 个名字",
-                              arm.pattern_span,
-                              f"写成 {shown} => ... 来取出全部字段。")
-                for b, ft in zip(arm.bindings, field_types):
-                    b.sym.ty = ft
+                    if not guarded:
+                        if pat.name in covered:
+                            self.fail("E0502", f"分支「{pat.name}」重复了，后面的永远走不到",
+                                      pat.span, "每个构造器只写一次；想兜底请在最后写一个 _ 分支。")
+                        seen_variants.add(pat.name)
+                        # 顶层的构造器模式只要子模式都一定匹配，就覆盖了这个构造器的所有值
+                        args_irref = all(getattr(sub, "irrefutable", False) for sub in pat.args)
+                        if args_irref:
+                            covered.add(pat.name)
+            elif isinstance(pat, N.RecordPattern):
+                if not guarded and irrefutable:
+                    if not is_last:
+                        self.fail("E0502", f"match 的 {pat.type_name} {{ ... }} 分支会匹配所有值，必须放在最后",
+                                  pat.span, "把兜底分支挪到所有分支的末尾，后面的分支永远不会被执行。")
+                    wildcard = True
             body_ty = self.type_of(arm.body, expected=branch_expected,
                                    need_value=need_value)
             if branch_expected is None and body_ty not in ("Void", "Never"):
                 branch_expected = body_ty
             result = self._merge_branches(result, body_ty, arm.span, "match")
-        if variants is not None and not wildcard and len(covered) < len(variants):
-            missing = "、".join(sorted(set(variants) - covered))
-            self.fail("E0501", f"match 没有覆盖所有情况，还少了：{missing}", node.span,
-                      f"补上 {missing} 分支，或在最后写一个 _ => ... 兜底。")
+        if variants is not None:
+            if not self._matrix_exhaustive(rows, [st]):
+                top_names = {row[0].name for row in rows if isinstance(row[0], N.CtorPattern)}
+                missing = sorted(set(variants) - top_names)
+                if missing:
+                    names = "、".join(missing)
+                    self.fail("E0501", f"match 没有覆盖所有情况，还少了：{names}", node.span,
+                              f"补上 {names} 分支，或在最后写一个 _ => ... 兜底。")
+                self.fail(
+                    "E0501", "match 没有覆盖所有情况：嵌套模式没有覆盖全部可能的取值", node.span,
+                    "把嵌套分支补全（例如写了 Some(Some(n)) 还要考虑 Some(None)），"
+                    "或在最后写一个 _ => ... 或变量绑定兜底。")
+        if is_record and not self._matrix_exhaustive(rows, [st]):
+            self.fail("E0501", "match 没有覆盖所有情况：记录分支的字段子模式可能匹配失败", node.span,
+                      "在最后补一个 _ => ... 或变量绑定分支兜底。")
+        if list_match and not self._matrix_exhaustive(rows, [st]):
+            self.fail("E0501", "match 没有覆盖所有情况：列表模式只匹配特定长度和内容", node.span,
+                      "在最后补一个 _ => ... 或变量绑定分支兜底。")
         if value_match and not wildcard:
             if st == "Bool":
                 missing_bools = [name for name, v in (("true", True), ("false", False))
@@ -985,6 +1203,73 @@ class _Checker:
         if result == "Never" and expected is not None:
             return expected
         return result
+
+    # ---- match 穷尽性：按构造器逐层展开的模式矩阵 ----
+
+    @staticmethod
+    def _cell_wild(cell: Any) -> bool:
+        return cell is None or isinstance(cell, (N.WildcardPattern, N.BindPattern))
+
+    def _matrix_exhaustive(self, rows: list[list[Any]], types: list[str]) -> bool:
+        """判断模式矩阵是否覆盖了所有取值（Maranget 风格的逐列展开）。
+
+        rows 的每个元素是一行模式（单元格为 Pattern 或 None 表示通配）；
+        types 是每一列对应的类型。守卫分支在调用前已被排除。
+        """
+        if not types:
+            return len(rows) > 0
+        t = types[0]
+        rest = types[1:]
+        if t == "Error":
+            return True
+        variants = self.enum_variants(t, None)  # type: ignore[arg-type]
+        if variants is not None:
+            for vname, ftypes in variants.items():
+                sub_rows: list[list[Any]] = []
+                for row in rows:
+                    cell = row[0]
+                    if isinstance(cell, N.CtorPattern) and cell.name == vname and len(cell.args) == len(ftypes):
+                        sub_rows.append(list(cell.args) + row[1:])
+                    elif self._cell_wild(cell):
+                        sub_rows.append([None] * len(ftypes) + row[1:])
+                if not sub_rows:
+                    return False
+                if not self._matrix_exhaustive(sub_rows, list(ftypes) + rest):
+                    return False
+            return True
+        if t == "Bool":
+            for want in (True, False):
+                sub_rows = []
+                for row in rows:
+                    cell = row[0]
+                    if isinstance(cell, N.LiteralPattern) and cell.kind == "Bool" and cell.value == want:
+                        sub_rows.append(row[1:])
+                    elif self._cell_wild(cell):
+                        sub_rows.append(row[1:])
+                if not sub_rows or not self._matrix_exhaustive(sub_rows, rest):
+                    return False
+            return True
+        if t in ("Int", "Float", "String") or is_list(t):
+            # 无限多种取值：只有通配（变量绑定 / _ / 更靠内的通配行）才能兜底
+            defaults = [row[1:] for row in rows if self._cell_wild(row[0])]
+            return self._matrix_exhaustive(defaults, rest)
+        rec_ti = (Session.lookup_type(self.module, split_generic(t)[0])
+                  if self.module is not None else None)
+        if rec_ti is not None and rec_ti.kind == "record" and not rec_ti.type_params:
+            raw_fields = self.record_fields(rec_ti)
+            fnames = list(raw_fields)
+            ftypes = [raw_fields[f] for f in fnames]
+            sub_rows = []
+            for row in rows:
+                cell = row[0]
+                if self._cell_wild(cell):
+                    sub_rows.append([None] * len(fnames) + row[1:])
+                elif isinstance(cell, N.RecordPattern):
+                    mapping = {fname: sub for fname, _, sub in cell.fields}
+                    sub_rows.append([mapping.get(f) for f in fnames] + row[1:])
+            return self._matrix_exhaustive(sub_rows, ftypes + rest)
+        # 其余类型（泛型记录等）不做穷尽性判断，避免误报
+        return True
 
     # ---- 函数值、lambda 与泛型推断 ----
 
@@ -1117,9 +1402,14 @@ class _Checker:
     def _check_generic_invocation(self, sym, name: str, name_span: Span,
                                   args: list[N.Node], span: Span,
                                   expected: Optional[str],
-                                  mapping: Optional[dict[str, str]] = None) -> str:
+                                  mapping: Optional[dict[str, str]] = None,
+                                  explicit: Optional[list[str]] = None) -> str:
         origin = getattr(sym.decl, "module", None)
         solved: dict[str, str] = dict(mapping) if mapping else {}
+        if explicit:
+            # 调用处显式写了类型实参（id<Int>(3)）：直接作为已知映射，跳过推断
+            for tp, ty in zip(sym.type_params, explicit):
+                solved[tp] = ty
         # 未被接收者定下来的类型参数换成内部占位名，避免和外层同名类型变量混淆
         rename: dict[str, str] = {}
         for tp in sym.type_params:
@@ -1303,6 +1593,7 @@ class _Checker:
                 f"把 lambda 的参数个数改成 {len(exp_params)} 个，或者检查赋值的函数类型。",
             )
         params: list[str] = []
+        missing: list[N.Param] = []
         for i, p in enumerate(node.params):
             if p.type_name:
                 ty = self.decl_type(p.type_name, p.type_span)
@@ -1310,16 +1601,22 @@ class _Checker:
                     and not self._is_var_type(exp_params[i]):
                 ty = exp_params[i]
             else:
-                self.fail(
-                    "E0309",
-                    f"无法推断 lambda 参数「{p.name}」的类型",
-                    p.name_span,
-                    f"给参数写类型，例如 fn({p.name}: Int) -> Int {{ ... }}；"
-                    "或者把 lambda 赋给带明确函数类型的变量。",
-                )
+                missing.append(p)
+                continue
             p.type_name = ty
             p.sym.ty = ty
             params.append(ty)
+        if missing:
+            names = "」「".join(p.name for p in missing)
+            first_name = missing[0].name
+            self.fail(
+                "E0309",
+                f"无法推断 lambda 参数「{names}」的类型",
+                missing[0].name_span,
+                f"给参数写上类型，例如 fn({first_name}: Int) -> Int {{ ... }}；或者把 lambda 直接传给"
+                "需要明确函数类型的地方（例如 xs.sort_by(fn(a, b) { ... })、list.map(xs, fn(x) { ... })），"
+                "或赋给带类型标注的变量 let f: fn(Int) -> Int = fn(x) { ... }。",
+            )
         node.param_types = params
 
         declared_ret: Optional[str] = None
@@ -1368,8 +1665,18 @@ class _Checker:
             return "Error"
         if sym.kind in ("fn", "builtin", "ctor"):
             return self._check_invocation(sym, node.name, node.name_span,
-                                          node.args, node.span, expected)
+                                          node.args, node.span, expected,
+                                          type_args=list(node.type_args),
+                                          type_args_span=node.type_args_span)
         # 变量、参数等保存的函数值
+        if node.type_args:
+            self.fail("E0302", f"只有泛型函数才能写类型实参，「{node.name}」不是泛型函数", node.type_args_span or node.name_span,
+                      f"去掉 <...>，直接写 {node.name}(...)。")
+        if sym.ty == "Error":
+            # 变量声明本身已经报过错（例如 lambda 参数无法推断），这里不再级联报「不是函数」
+            for arg in node.args:
+                self.type_of(arg)
+            return "Error"
         ft = parse_fn_type(sym.ty or "")
         if ft is None:
             self.fail(
@@ -1423,14 +1730,40 @@ class _Checker:
     def _check_invocation(self, sym, name: str, name_span: Span,
                           args: list[N.Node], span: Span,
                           expected: Optional[str] = None,
-                          method_mapping: Optional[dict[str, str]] = None) -> str:
+                          method_mapping: Optional[dict[str, str]] = None,
+                          type_args: Optional[list[str]] = None,
+                          type_args_span: Optional[Span] = None) -> str:
         if sym is None or sym.ty is None:
             for arg in args:
                 self.type_of(arg)
             return "Error"
         if sym.kind in ("fn", "method") and sym.type_params:
+            explicit: Optional[list[str]] = None
+            if type_args:
+                tspan = type_args_span or name_span
+                if len(type_args) != len(sym.type_params):
+                    self.fail(
+                        "E0309",
+                        f"泛型函数「{name}」有 {len(sym.type_params)} 个类型参数，这里写了 {len(type_args)} 个",
+                        tspan,
+                        f"写成 {name}<{', '.join(sym.type_params)}>(...) 的形式，或省略 <...> 让编译器自动推断。",
+                    )
+                explicit = [self.decl_type(text, tspan) for text in type_args]
             return self._check_generic_invocation(sym, name, name_span, args, span,
-                                                  expected, method_mapping)
+                                                  expected, method_mapping, explicit)
+        if type_args:
+            if sym.kind == "builtin" and sym.name in COLLECTION_CTORS:
+                hint = f"把集合类型写在变量标注上，例如 let m: {sym.name}<...>()；{name}() 括号里留空。"
+            elif sym.kind == "fn":
+                hint = f"去掉 <...>，直接写 {name}(...)；只有带 <T> 类型参数的泛型函数才能显式指定类型实参。"
+            else:
+                hint = f"去掉 <...>，直接写 {name}(...)；构造器由参数和上下文推断类型。"
+            self.fail(
+                "E0302",
+                f"「{name}」不是泛型函数，不能写类型实参 <...>",
+                type_args_span or span,
+                hint,
+            )
         if sym.kind == "builtin" and sym.name in COLLECTION_CTORS:
             base = "HashMap" if sym.name in ("HashMap", "Map") else "HashSet"
             arity = 2 if base == "HashMap" else 1
@@ -1668,15 +2001,49 @@ class _Checker:
                 )
         return self._fill_placeholders(ret, mapping)
 
+    def _check_list_sort(self, node: N.MethodCall, elem: str) -> str:
+        if node.name == "sort":
+            if node.args:
+                self.fail("E0302", f"方法 sort 不接受参数，这里给了 {len(node.args)} 个", node.name_span,
+                          "升序排序直接写 xs.sort()；自定义顺序用 xs.sort_by(fn(a, b) { ... })。")
+            if elem not in ("Int", "Float", "String"):
+                self.fail(
+                    "E0301",
+                    f"sort() 只能给 Int、Float 或 String 列表排序，这里元素是 {human(elem)}",
+                    node.name_span,
+                    "自定义比较用 xs.sort_by(fn(a, b) { ... })，比较函数返回 Int。",
+                )
+            return make_generic("List", [elem])
+        cmp_ty = make_fn_type([elem, elem], "Int")
+        if len(node.args) != 1:
+            self.fail("E0302", f"方法 sort_by 需要 1 个参数，这里给了 {len(node.args)} 个", node.name_span,
+                      "写成 xs.sort_by(fn(a, b) { ... }) 的形式：比较函数接收两个元素，返回 Int。")
+        t = self.type_of(node.args[0], expected=cmp_ty)
+        if t not in ("Error", "Never") and not self.same_type(t, cmp_ty):
+            self.fail(
+                "E0301",
+                f"sort_by 的比较函数应该是 {human(cmp_ty)}，这里却是 {human(t)}",
+                node.args[0].span,
+                "比较函数接收两个元素，返回 Int：负数表示第一个排前面，0 表示相等，正数表示第二个排前面。",
+            )
+        return make_generic("List", [elem])
+
     def _check_method(self, node: N.MethodCall, expected: Optional[str] = None) -> str:
         if getattr(node, "sym", None) is not None:
             return self._check_invocation(node.sym, node.name, node.name_span,
-                                          node.args, node.span, expected)
+                                          node.args, node.span, expected,
+                                          type_args=list(node.type_args),
+                                          type_args_span=node.type_args_span)
+        if node.type_args:
+            self.fail("E0302", f"只有泛型函数才能写类型实参，方法 {node.name} 不支持 <...>", node.type_args_span or node.name_span,
+                      f"去掉 <...>；泛型函数（如 list.map）的显式类型实参写在函数名后面，例如 list.map<Int, Int>(xs, fn(x) {{ ... }})。")
         recv = self.type_of(node.receiver)
         if recv == "Error":
             return "Error"
         if is_list(recv):
             elem = list_elem(recv)
+            if node.name in ("sort", "sort_by"):
+                return self._check_list_sort(node, elem)
             info = LIST_METHODS.get(node.name)
             if info is None:
                 self.fail("E0308", f"{human(recv)} 上没有名叫 {node.name} 的方法", node.name_span,

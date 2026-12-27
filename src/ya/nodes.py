@@ -82,6 +82,8 @@ class Call(Node):
     name_span: Span
     args: list[Node]
     qualifier: Optional[str] = None  # 模块名（use 导入后的最后一段），None 表示本模块
+    type_args: list[str] = field(default_factory=list)  # 显式泛型实参：id<Int>(3) 里的 ["Int"]
+    type_args_span: Optional[Span] = None
     sym: Any = field(default=None, init=False)
     type_info: Any = field(default=None, init=False)  # 构造器所属类型
 
@@ -115,6 +117,8 @@ class MethodCall(Node):
     name: str
     name_span: Span
     args: list[Node]
+    type_args: list[str] = field(default_factory=list)  # 模块限定调用的显式泛型实参：list.map<Int, Int>(...)
+    type_args_span: Optional[Span] = None
     sym: Any = field(default=None, init=False)        # 模块限定调用时指向被调声明
     type_info: Any = field(default=None, init=False)  # 模块限定构造器所属类型
 
@@ -139,12 +143,66 @@ class MatchExpr(Node):
 
 @dataclass
 class MatchArm(Node):
-    pattern_name: str  # 构造器名；"_" 表示通配
-    pattern_span: Span
-    bindings: list["Param"]  # 复用 Param 结构：只有名字与位置，类型由检查阶段填
+    pattern: "Pattern"
     body: Any  # 表达式节点或 Block
-    pattern_kind: str = "ctor"  # "ctor" | "literal"
-    literal: Any = None         # Int / Float / String / Bool 字面量值
+    guard: Optional[Node] = None  # 分支条件：pattern if 条件 => ...
+
+
+# ---------- 模式（match 分支与 let 解构共用） ----------
+
+@dataclass
+class Pattern(Node):
+    pass
+
+
+@dataclass
+class WildcardPattern(Pattern):
+    """_：匹配任意值，不绑定名字。"""
+
+
+@dataclass
+class BindPattern(Pattern):
+    """小写名字：匹配任意值并把值绑定到这个名字。"""
+
+    name: str
+    name_span: Span
+    sym: Any = field(default=None, init=False)
+
+
+@dataclass
+class LiteralPattern(Pattern):
+    """字面量模式：0、-1、1.5、"文本"、true/false。kind 为 Int/Float/String/Bool。"""
+
+    kind: str
+    value: Any
+    text: str = ""
+
+
+@dataclass
+class CtorPattern(Pattern):
+    """构造器模式：Some(v)、Circle(r)、None。"""
+
+    name: str
+    name_span: Span
+    args: list[Pattern]
+    has_parens: bool = False
+
+
+@dataclass
+class RecordPattern(Pattern):
+    """记录模式：Point { x, y } 或 Point { x: 0, y: b }；fields 为 (字段名, 字段名 span, 子模式)。"""
+
+    type_name: str
+    name_span: Span
+    fields: list[tuple[str, Span, Pattern]]
+    type_info: Any = field(default=None, init=False)
+
+
+@dataclass
+class ListPattern(Pattern):
+    """列表模式：[a, b] 匹配长度恰好为 2 的列表；[] 只匹配空列表。"""
+
+    items: list[Pattern]
 
 
 @dataclass
@@ -152,6 +210,14 @@ class FieldAccess(Node):
     receiver: Node
     name: str
     name_span: Span
+
+
+@dataclass
+class IndexExpr(Node):
+    """下标访问：列表或文本的 receiver[index]，下标从 0 开始。"""
+
+    receiver: Node
+    index: Node
 
 
 @dataclass
@@ -208,9 +274,19 @@ class Param(Node):
 
 
 @dataclass
-class Assign(Node):
-    target: VarRef
+class LetDestructure(Node):
+    """let 解构：let Point { x, y } = 值（模式必须是记录模式且一定能匹配）。"""
+
+    pattern: Pattern
     value: Node
+
+
+@dataclass
+class Assign(Node):
+    # target 是 VarRef 或 IndexExpr；op 为 "=" 或复合赋值 "+=" "-=" "*=" "/=" "%="
+    target: Node
+    value: Node
+    op: str = "="
 
 
 @dataclass

@@ -1,6 +1,12 @@
 # stdlib/list.ya —— 列表常用操作
-# 说明：通用 map/filter/sort 需要用户自定义泛型与一等函数，计划在 v1.0 之后；
-# 这里先提供 Int 与 String 列表的常用纯函数。
+# 说明：
+# - 高阶函数 map / filter / reduce / for_each / any / all / find / find_index /
+#   count / sort_by / reverse 为泛型函数，可直接传 lambda（参数类型由期望类型推断），
+#   例如 list.map([1, 2, 3], fn(x) { x * 2 })、list.sort_by(words, fn(a, b) { b - a })；
+# - 内建列表方法 xs.sort()（Int/Float/String 列表升序，返回新列表，不改原列表）
+#   与 xs.sort_by(cmp)（cmp(a, b) 返回 Int：负数 a 排前、0 相等、正数 b 排前；稳定排序）；
+# - Int 与 String 列表的常用纯函数（sum_int、max_int、min_int、contains_int、find_int、
+#   remove_at_int、reverse_int、contains_string、join_strings）保持原样，继续可用。
 
 pub fn sum_int(xs: List<Int>) -> Int {
     var total = 0
@@ -98,4 +104,110 @@ pub fn join_strings(xs: List<String>, sep: String) -> String {
         out = out + xs.get(i)
     }
     out
+}
+
+# ---- 高阶集合算法（泛型） ----
+
+# 对每个元素调用 f，按原顺序收集结果
+pub fn map<T, U>(xs: List<T>, f: fn(T) -> U) -> List<U> {
+    var out: List<U> = []
+    for x in xs {
+        out.push(f(x))
+    }
+    out
+}
+
+# 保留满足条件 f 的元素，按原顺序返回新列表
+pub fn filter<T>(xs: List<T>, f: fn(T) -> Bool) -> List<T> {
+    var out: List<T> = []
+    for x in xs {
+        if f(x) {
+            out.push(x)
+        }
+    }
+    out
+}
+
+# 从左到右折叠：acc = f(acc, x)，初始值为 init
+pub fn reduce<T, A>(xs: List<T>, init: A, f: fn(A, T) -> A) -> A {
+    var acc = init
+    for x in xs {
+        acc = f(acc, x)
+    }
+    acc
+}
+
+# 对每个元素执行 f（只用于副作用），返回 Void
+pub fn for_each<T>(xs: List<T>, f: fn(T) -> Void) {
+    for x in xs {
+        f(x)
+    }
+}
+
+# 是否存在满足条件的元素（遇到第一个就返回 true）
+pub fn any<T>(xs: List<T>, f: fn(T) -> Bool) -> Bool {
+    for x in xs {
+        if f(x) {
+            return true
+        }
+    }
+    false
+}
+
+# 是否所有元素都满足条件（空列表返回 true）
+pub fn all<T>(xs: List<T>, f: fn(T) -> Bool) -> Bool {
+    for x in xs {
+        if not f(x) {
+            return false
+        }
+    }
+    true
+}
+
+# 返回第一个满足条件的元素，找不到返回 None
+pub fn find<T>(xs: List<T>, f: fn(T) -> Bool) -> Option<T> {
+    for x in xs {
+        if f(x) {
+            return Some(x)
+        }
+    }
+    None
+}
+
+# 返回第一个满足条件的元素下标，找不到返回 None
+pub fn find_index<T>(xs: List<T>, f: fn(T) -> Bool) -> Option<Int> {
+    for i in 0..xs.len() {
+        if f(xs[i]) {
+            return Some(i)
+        }
+    }
+    None
+}
+
+# 统计满足条件的元素个数
+pub fn count<T>(xs: List<T>, f: fn(T) -> Bool) -> Int {
+    var n = 0
+    for x in xs {
+        if f(x) {
+            n += 1
+        }
+    }
+    n
+}
+
+# 返回反转后的新列表（不改原列表）
+pub fn reverse<T>(xs: List<T>) -> List<T> {
+    var out: List<T> = []
+    var i = xs.len()
+    while i > 0 {
+        i -= 1
+        out.push(xs[i])
+    }
+    out
+}
+
+# 按比较函数排序（稳定）：cmp(a, b) 返回负数表示 a 在前，0 表示相等，正数表示 b 在前；
+# 返回新列表，不改原列表。内建方法 xs.sort_by(cmp) 与此函数等价。
+pub fn sort_by<T>(xs: List<T>, cmp: fn(T, T) -> Int) -> List<T> {
+    xs.sort_by(cmp)
 }

@@ -78,6 +78,9 @@ LIST_METHODS = [
     ("set", "set(index: Int, value: 元素类型) · 原位替换指定位置元素"),
     ("remove_at", "remove_at(index: Int) -> 元素类型 · 移除并返回指定位置元素"),
     ("contains", "contains(value: 元素类型) -> Bool · 是否包含该元素"),
+    ("try_get", "try_get(index: Int) -> Option<元素类型> · 安全按下标取值，越界返回 None"),
+    ("sort", "sort() -> List<元素类型> · Int/Float/String 列表升序，返回新列表"),
+    ("sort_by", "sort_by(cmp: fn(元素类型, 元素类型) -> Int) -> List<元素类型> · 稳定排序，返回新列表"),
 ]
 
 

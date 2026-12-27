@@ -7,6 +7,8 @@
 #   - stringify(value) 返回 Result<String, String>；遇到非有限小数（Inf/NaN）时报错。
 #   - 对象保留字段的原始顺序（重复键全部保留）；整数超出 Int 范围时报错。
 #   - 文本转义支持 JSON 标准转义与 Unicode 代理对。
+#   - 嵌套深度上限为 128 层：parse 与 stringify 超过上限都返回中文 Err，
+#     不会触发递归调用层数过深（E0708）。
 
 pub type Json =
 | JsonNull
@@ -19,7 +21,16 @@ pub type Json =
 
 pub type JsonField = { key: String, value: Json }
 
-type Parser = { text: String, pos: List<Int> }
+type Parser = { text: String, pos: List<Int>, depth: List<Int> }
+
+# 嵌套深度上限：与 render 的深度检查共用，保证 parse 与 stringify 对称
+fn max_depth() -> Int {
+    128
+}
+
+fn too_deep_message() -> String {
+    "JSON 嵌套层数太深（最多支持 128 层）"
+}
 
 fn chr(code: Int) -> String {
     from_code_point(code).unwrap_or("")
@@ -263,11 +274,16 @@ fn consume_word(p: Parser, word: String) -> Bool {
 
 fn parse_array(p: Parser) -> Result<Json, String> {
     # 进入时 p.pos 指向 [
+    if p.depth.get(0) >= max_depth() {
+        return Err(too_deep_message())
+    }
+    p.depth.set(0, p.depth.get(0) + 1)
     p.pos.set(0, p.pos.get(0) + 1)
     var items: List<Json> = []
     skip_ws(p)
     if peek(p) == "]" {
         p.pos.set(0, p.pos.get(0) + 1)
+        p.depth.set(0, p.depth.get(0) - 1)
         return Ok(JsonArray(items))
     }
     while true {
@@ -287,6 +303,7 @@ fn parse_array(p: Parser) -> Result<Json, String> {
         }
         if c == "]" {
             p.pos.set(0, p.pos.get(0) + 1)
+            p.depth.set(0, p.depth.get(0) - 1)
             return Ok(JsonArray(items))
         }
         return Err("数组里缺少逗号，或者缺少右方括号")
@@ -296,11 +313,16 @@ fn parse_array(p: Parser) -> Result<Json, String> {
 
 fn parse_object(p: Parser) -> Result<Json, String> {
     # 进入时 p.pos 指向 {
+    if p.depth.get(0) >= max_depth() {
+        return Err(too_deep_message())
+    }
+    p.depth.set(0, p.depth.get(0) + 1)
     p.pos.set(0, p.pos.get(0) + 1)
     var fields: List<JsonField> = []
     skip_ws(p)
     if peek(p) == "\}" {
         p.pos.set(0, p.pos.get(0) + 1)
+        p.depth.set(0, p.depth.get(0) - 1)
         return Ok(JsonObject(fields))
     }
     while true {
@@ -340,6 +362,7 @@ fn parse_object(p: Parser) -> Result<Json, String> {
         }
         if c == "\}" {
             p.pos.set(0, p.pos.get(0) + 1)
+            p.depth.set(0, p.depth.get(0) - 1)
             return Ok(JsonObject(fields))
         }
         return Err("对象字段缺少逗号，或者缺少右花括号")
@@ -396,7 +419,7 @@ fn parse_value(p: Parser) -> Result<Json, String> {
 # -------------------- 公开 API：解析 --------------------
 
 pub fn parse(text: String) -> Result<Json, String> {
-    let p = Parser(text: text, pos: [0])
+    let p = Parser(text: text, pos: [0], depth: [0])
     match parse_value(p) {
         Ok(v) => {
             skip_ws(p)
@@ -458,7 +481,7 @@ fn control_hex(c: String) -> String {
     out
 }
 
-fn render(value: Json) -> Result<String, String> {
+fn render(value: Json, depth: Int) -> Result<String, String> {
     match value {
         JsonNull => {
             Ok("null")
@@ -485,13 +508,16 @@ fn render(value: Json) -> Result<String, String> {
             Ok(quote(s))
         }
         JsonArray(items) => {
+            if depth >= max_depth() {
+                return Err(too_deep_message())
+            }
             var out = "["
             var i = 0
             while i < items.len() {
                 if i > 0 {
                     out = out + ","
                 }
-                match render(items.get(i)) {
+                match render(items.get(i), depth + 1) {
                     Ok(s) => {
                         out = out + s
                     }
@@ -504,6 +530,9 @@ fn render(value: Json) -> Result<String, String> {
             Ok(out + "]")
         }
         JsonObject(fields) => {
+            if depth >= max_depth() {
+                return Err(too_deep_message())
+            }
             var out = "\{"
             var i = 0
             while i < fields.len() {
@@ -511,7 +540,7 @@ fn render(value: Json) -> Result<String, String> {
                     out = out + ","
                 }
                 let item = fields.get(i)
-                match render(item.value) {
+                match render(item.value, depth + 1) {
                     Ok(s) => {
                         out = out + quote(item.key) + ":" + s
                     }
@@ -527,7 +556,7 @@ fn render(value: Json) -> Result<String, String> {
 }
 
 pub fn stringify(value: Json) -> Result<String, String> {
-    render(value)
+    render(value, 0)
 }
 
 # -------------------- 公开 API：构造与取值 --------------------

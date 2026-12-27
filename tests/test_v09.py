@@ -113,7 +113,7 @@ class FeatureRegressionTest(unittest.TestCase):
             ('fn f(b: Bool) -> Int { match b { true => 1 } }', "E0501"),
             ('fn f(s: String) -> Int { match s { "a" => 1 "a" => 2 _ => 3 } }', "E0502"),
             ('fn f(s: String) -> Int { match s { 1 => 1 _ => 3 } }', "E0312"),
-            ("fn f(xs: List<Int>) -> Int { match xs { _ => 1 } }", "E0503"),
+            ("fn f(g: fn(Int) -> Int) -> Int { match g { _ => 1 } }", "E0503"),
             ('fn f() { let x = Ok(1)? }', "E0301"),
             ('fn f(x: Result<Int, String>) -> Result<Int, Int> { Ok(x?) }', "E0301"),
             ('fn f(x: Option<Int>) -> Result<Int, String> { Ok(x?) }', "E0301"),

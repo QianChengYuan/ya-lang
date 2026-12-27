@@ -119,14 +119,33 @@ function __emit(line, isErr) {
   }
 }
 
+function __formatFloat(v) {
+  // 与解释器 ya.eval.format_float 逐字一致：inf/-inf/nan、-0.0、最短往返数字、
+  // 十进制指数在 [-4, 16) 内用定点写法（整数值补 .0），否则科学计数法且指数至少两位。
+  if (Number.isNaN(v)) return "nan";
+  if (!Number.isFinite(v)) return v < 0 ? "-inf" : "inf";
+  if (v === 0) return Object.is(v, -0) ? "-0.0" : "0.0";
+  const neg = v < 0;
+  const m = /^(\d)(?:\.(\d+))?e([+-]\d+)$/.exec(Math.abs(v).toExponential());
+  let digits = (m[1] + (m[2] || "")).replace(/0+$/, "") || "0";
+  const exp10 = parseInt(m[3], 10);
+  let body;
+  if (exp10 >= -4 && exp10 < 16) {
+    if (exp10 >= digits.length - 1) body = digits + "0".repeat(exp10 - digits.length + 1) + ".0";
+    else if (exp10 >= 0) body = digits.slice(0, exp10 + 1) + "." + digits.slice(exp10 + 1);
+    else body = "0." + "0".repeat(-exp10 - 1) + digits;
+  } else {
+    const mant = digits.length > 1 ? digits[0] + "." + digits.slice(1) : digits;
+    body = mant + "e" + (exp10 < 0 ? "-" : "+") + String(Math.abs(exp10)).padStart(2, "0");
+  }
+  return (neg ? "-" : "") + body;
+}
+
 function __toText(v, quote) {
   if (v === undefined || v === null) return "无返回值";
   if (typeof v === "boolean") return v ? "true" : "false";
   if (typeof v === "bigint") return v.toString();
-  if (typeof v === "number") {
-    if (Number.isInteger(v) && Math.abs(v) < 1e16) return v.toFixed(1);
-    return String(v);
-  }
+  if (typeof v === "number") return __formatFloat(v);
   if (typeof v === "string") return quote ? `"${v}"` : v;
   if (typeof v === "function") return `<fn ${v.__yaName || "<lambda>"}>`;
   if (Array.isArray(v)) {
@@ -229,8 +248,8 @@ function __call(fn, site, args) {
   __depth++;
   if (__depth > 1000) {
     __depth--;
-    __fault("E0702", "函数调用的层数太深了（超过 1000 层），可能是无限递归",
-      "检查递归函数有没有写出会结束的条件。", site);
+    __fault("E0708", "函数调用的层数太深了（超过 1000 层），可能是无限递归",
+      "检查递归函数有没有写出会结束的条件；如果确实需要很深，请改写为循环。", site);
   }
   try { return fn(...args); } finally { __depth--; }
 }
@@ -403,7 +422,13 @@ function __strToFloat(s, site) {
   return Number(text);
 }
 function __intToFloat(n) { return Number(n); }
-function __floatToInt(x) { return BigInt(Math.trunc(x)); }
+function __floatToInt(x, site) {
+  if (!Number.isFinite(x)) {
+    __fault("E0709", "无穷大或 NaN 不能转成整数 Int",
+      "先确认小数是有限值（不是 inf、-inf 或 nan），再转成 Int。", site);
+  }
+  return BigInt(Math.trunc(x));
+}
 
 function __listLen(a) { return BigInt(a.length); }
 function __listGet(a, i, site) {
@@ -423,6 +448,24 @@ function __listCheckIndex(a, i, site) {
 function __listSet(a, i, v, site) { __listCheckIndex(a, i, site); a[Number(i)] = v; return undefined; }
 function __listRemoveAt(a, i, site) { __listCheckIndex(a, i, site); return a.splice(Number(i), 1)[0]; }
 function __listContains(a, v) { for (const item of a) { if (__eq(item, v)) return true; } return false; }
+function __listSort(a) {
+  // 与解释器 sorted(recv) 一致：Int/Float 按数值、String 按码点升序，稳定排序，返回新列表
+  const out = a.slice();
+  out.sort((x, y) => {
+    if (typeof x === "string") return __strCmp(x, y);
+    return x < y ? -1 : (x > y ? 1 : 0);
+  });
+  return out;
+}
+function __listSortBy(a, cmp, site) {
+  // 与解释器 cmp_to_key(compare) 一致：只取比较结果的符号，稳定排序，返回新列表
+  const out = a.slice();
+  out.sort((x, y) => {
+    const c = __call(cmp, site, [x, y]);
+    return c < 0n ? -1 : (c > 0n ? 1 : 0);
+  });
+  return out;
+}
 function __recordUpdate(rec, updates) { return __record(rec.__t, Object.assign({}, rec.__f, updates)); }
 function __field(rec, name, site) {
   if (rec && rec.__r === true && Object.prototype.hasOwnProperty.call(rec.__f, name)) {
@@ -467,49 +510,175 @@ function __fromCodePoint(code) {
   return __enum("Option", "Some", [String.fromCodePoint(n)]);
 }
 
-function __yaRegexSource(pattern) {
-  let p = pattern;
-  let flags = "u";
-  const m = /^\(\?([aiLmsux]+)\)/.exec(p);
-  if (m) {
-    p = p.slice(m[0].length);
-    for (const c of m[1]) {
-      if (c === "i" || c === "m" || c === "s") flags += c;
-    }
-  }
-  return [p, flags];
+// ---- 正则公共子集：与 src/ya/regex_compat.py 的 translate_for_python 逐条镜像 ----
+const __REGEX_INVALID = "正则表达式无效：写法有误，请检查括号、方括号与转义是否配对";
+function __yaRegexGroupNameOk(name) {
+  return /^[\p{L}_][\p{L}\p{N}_]*$/u.test(name);
 }
-function __regexErr(e) {
-  return __err("正则表达式无效：" + (e && e.message ? e.message : String(e)));
+function __yaRegexPrepare(pattern) {
+  // 返回 { ok: true, p: 翻译后的模式, f: 标志 } 或 { ok: false, msg: 中文错误 }。
+  // 公共子集与解释器一致：支持 (?i)(?m)(?s) 前置标志、命名分组/命名反向引用双向翻译、
+  // 两侧都拒绝后行断言、原子/注释/条件分组、占有量词、\p{} / \N{} / \A / \Z。
+  let out = "";
+  let flags = "u";
+  let i = 0;
+  const n = pattern.length;
+  let inClass = false;
+  let seenContent = false;
+  const fail = (msg) => ({ ok: false, msg: msg || __REGEX_INVALID });
+  while (i < n) {
+    const c = pattern[i];
+    if (c === "\\") {
+      if (i + 1 >= n) return fail();
+      const nxt = pattern[i + 1];
+      if ((nxt === "p" || nxt === "P") && pattern[i + 2] === "{") return fail("不支持的正则写法：\\p{...} / \\P{...}（Unicode 属性），请改用字符范围");
+      if (nxt === "N" && pattern[i + 2] === "{") return fail("不支持的正则写法：\\N{...}，请改用字面字符或 \\uXXXX");
+      if (nxt === "A" || nxt === "Z") return fail("不支持的正则写法：\\A / \\Z 锚点，请改用 ^ 和 $");
+      out += pattern.slice(i, i + 2);
+      i += 2;
+      seenContent = true;
+      continue;
+    }
+    if (inClass) {
+      if (c === "]") inClass = false;
+      out += c;
+      i += 1;
+      continue;
+    }
+    if (c === "[") {
+      inClass = true;
+      out += c;
+      i += 1;
+      if (i < n && pattern[i] === "^") { out += "^"; i += 1; }
+      if (i < n && pattern[i] === "]") { out += "]"; i += 1; }
+      seenContent = true;
+      continue;
+    }
+    if (c === "(") {
+      if (i + 1 < n && pattern[i + 1] === "?") {
+        if (i + 2 >= n) return fail();
+        const k = pattern[i + 2];
+        if (k === ":" || k === "=" || k === "!") {
+          out += pattern.slice(i, i + 3);
+          i += 3;
+          seenContent = true;
+          continue;
+        }
+        if (k === "<") {
+          if (pattern[i + 3] === "=" || pattern[i + 3] === "!") return fail("暂不支持后行断言 (?<=...) / (?<!...)");
+          const end = pattern.indexOf(">", i + 3);
+          if (end === -1) return fail();
+          const name = pattern.slice(i + 3, end);
+          if (!__yaRegexGroupNameOk(name)) return fail();
+          out += "(?<" + name + ">";
+          i = end + 1;
+          seenContent = true;
+          continue;
+        }
+        if (k === "P") {
+          if (pattern[i + 3] === "<") {
+            const end = pattern.indexOf(">", i + 4);
+            if (end === -1) return fail();
+            const name = pattern.slice(i + 4, end);
+            if (!__yaRegexGroupNameOk(name)) return fail();
+            out += "(?<" + name + ">";
+            i = end + 1;
+            seenContent = true;
+            continue;
+          }
+          if (pattern[i + 3] === "=") {
+            const end = pattern.indexOf(")", i + 4);
+            if (end === -1) return fail();
+            const name = pattern.slice(i + 4, end);
+            if (!__yaRegexGroupNameOk(name)) return fail();
+            out += "\\k<" + name + ">";
+            i = end + 1;
+            seenContent = true;
+            continue;
+          }
+          return fail();
+        }
+        if (k === ">") return fail("不支持的正则写法：原子分组 (?>...)");
+        if (k === "#") return fail("不支持的正则写法：注释分组 (?#...)");
+        if (k === "(") return fail("不支持的正则写法：条件分组 (?(...)...)");
+        if (/[A-Za-z]/.test(k)) {
+          let j = i + 2;
+          let fl = "";
+          while (j < n && /[A-Za-z]/.test(pattern[j])) { fl += pattern[j]; j += 1; }
+          for (const ch of fl) {
+            if (ch !== "i" && ch !== "m" && ch !== "s") {
+              return fail("不支持的标志「" + ch + "」：只支持 i、m、s（忽略大小写、多行、点号匹配换行）");
+            }
+          }
+          if (seenContent) return fail("不支持内联标志分组：请把 (?i) 等标志写在整条正则的最前面");
+          if (pattern[j] === ":") return fail("不支持内联标志分组 (?i:...)：请把 (?i) 写在整条正则的最前面");
+          if (pattern[j] === ")") {
+            for (const ch of fl) if (!flags.includes(ch)) flags += ch;
+            i = j + 1;
+            seenContent = true;
+            continue;
+          }
+          return fail();
+        }
+        return fail();
+      }
+      out += c;
+      i += 1;
+      seenContent = true;
+      continue;
+    }
+    if (c === "*" || c === "+" || c === "?") {
+      if (pattern[i + 1] === "+") return fail("不支持占有量词（如 a++、a?+、a{2,}+）：请改用普通量词");
+      out += c;
+      i += 1;
+      seenContent = true;
+      continue;
+    }
+    if (c === "}") {
+      if (pattern[i + 1] === "+") return fail("不支持占有量词（如 a++、a?+、a{2,}+）：请改用普通量词");
+      out += c;
+      i += 1;
+      seenContent = true;
+      continue;
+    }
+    out += c;
+    i += 1;
+    seenContent = true;
+  }
+  if (inClass) return fail();
+  return { ok: true, p: out, f: flags };
 }
 function __regexMatches(pattern, text) {
-  try {
-    const [p, f] = __yaRegexSource(pattern);
-    return __ok(new RegExp(p, f).test(text));
-  } catch (e) { return __regexErr(e); }
+  const prep = __yaRegexPrepare(pattern);
+  if (!prep.ok) return __err(prep.msg);
+  try { return __ok(new RegExp(prep.p, prep.f).test(text)); }
+  catch (e) { return __err(__REGEX_INVALID); }
 }
 function __regexFindAll(pattern, text) {
+  const prep = __yaRegexPrepare(pattern);
+  if (!prep.ok) return __err(prep.msg);
   try {
-    const [p, f] = __yaRegexSource(pattern);
-    const re = new RegExp(p, f + "g");
+    const re = new RegExp(prep.p, prep.f + "g");
     const out = [];
     for (const m of text.matchAll(re)) out.push(m[0]);
     return __ok(out);
-  } catch (e) { return __regexErr(e); }
+  } catch (e) { return __err(__REGEX_INVALID); }
 }
 function __regexReplace(pattern, text, replacement) {
+  const prep = __yaRegexPrepare(pattern);
+  if (!prep.ok) return __err(prep.msg);
   try {
-    const [p, f] = __yaRegexSource(pattern);
-    const re = new RegExp(p, f + "g");
+    const re = new RegExp(prep.p, prep.f + "g");
     return __ok(text.replace(re, () => replacement));
-  } catch (e) { return __regexErr(e); }
+  } catch (e) { return __err(__REGEX_INVALID); }
 }
 function __regexSplit(pattern, text) {
+  const prep = __yaRegexPrepare(pattern);
+  if (!prep.ok) return __err(prep.msg);
   try {
-    const [p, f] = __yaRegexSource(pattern);
-    if (p === "") return __ok([""].concat(Array.from(text), [""]));
-    return __ok(text.split(new RegExp(p, f)));
-  } catch (e) { return __regexErr(e); }
+    if (prep.p === "") return __ok([""].concat(Array.from(text), [""]));
+    return __ok(text.split(new RegExp(prep.p, prep.f)));
+  } catch (e) { return __err(__REGEX_INVALID); }
 }
 
 function __strTryToInt(s) {
@@ -842,7 +1011,12 @@ class _JsEmitter:
             value = self.expr(node.value) if node.value is not None else "undefined"
             return [pad + f"let {self.var_name(node.sym)} = {value};"]
         if isinstance(node, N.Assign):
-            return [pad + f"{self.var_name(node.target.sym)} = {self.expr(node.value)};"]
+            return self.assign_stmt(node, pad)
+        if isinstance(node, N.LetDestructure):
+            t = self.tmp("rec")
+            out = [pad + f"const {t} = {self.expr(node.value)};"]
+            self._emit_destructure(node.pattern, t, out, pad)
+            return out
         if isinstance(node, N.ReturnStmt):
             value = self.expr(node.value) if node.value is not None else "undefined"
             return [pad + f"throw new __Return({value});"]
@@ -871,6 +1045,38 @@ class _JsEmitter:
         if isinstance(node, N.ExprStmt):
             return [pad + f"{self.expr(node.expr)};"]
         raise AssertionError(f"未处理的语句节点：{type(node).__name__}")
+
+    def assign_stmt(self, node: N.Assign, pad: str) -> list[str]:
+        target = node.target
+        site = self._site(node)
+        op = node.op
+        if isinstance(target, N.IndexExpr):
+            # 列表元素赋值：接收者与下标各求值一次；复合赋值复用二元运算的溢出/除零检查
+            r = self.tmp("recv")
+            i = self.tmp("idx")
+            recv = self.expr(target.receiver)
+            idx = self.expr(target.index)
+            elem_ty = target.ty or "Int"
+            val = self.expr(node.value)
+            if op == "=":
+                setter = f"__listSet({r}, {i}, {val}, {site});"
+            else:
+                current = f"__listGet({r}, {i}, {site})"
+                combined = self.binary_js(op[:-1], current, val, elem_ty, site)
+                setter = f"__listSet({r}, {i}, {combined}, {site});"
+            return [
+                pad + "{",
+                pad + f"  const {r} = {recv};",
+                pad + f"  const {i} = {idx};",
+                pad + "  " + setter,
+                pad + "}",
+            ]
+        var = self.var_name(target.sym)
+        if op == "=":
+            return [pad + f"{var} = {self.expr(node.value)};"]
+        combined = self.binary_js(op[:-1], var, self.expr(node.value),
+                                  (target.ty or "Int"), site)
+        return [pad + f"{var} = {combined};"]
 
     def for_loop(self, node: N.ForRangeStmt, indent: int) -> list[str]:
         pad = " " * indent
@@ -901,7 +1107,11 @@ class _JsEmitter:
             out.append(pad + "  }")
             out.append(pad + "}")
             return out
-        out = [pad + f"for (const {v} of {self.expr(iterable)}) {{"]
+        it_base = (iterable.ty or "").split("<", 1)[0].strip()
+        iter_expr = self.expr(iterable)
+        if it_base == "HashMap":
+            iter_expr = f"__mapKeys({iter_expr})"
+        out = [pad + f"for (const {v} of {iter_expr}) {{"]
         out.append(pad + "  try {")
         out.extend(self.block_stmt(node.body, indent + 4))
         out.extend(self._loop_catch_lines(pad + "  "))
@@ -977,6 +1187,13 @@ class _JsEmitter:
         if isinstance(node, N.FieldAccess):
             return (f"__field({self.expr(node.receiver)}, {_js_str(node.name)}, "
                     f"{self._site(node, node.name_span)})")
+        if isinstance(node, N.IndexExpr):
+            recv_ty = node.receiver.ty or ""
+            if recv_ty == "String":
+                return (f"__strAt({self.expr(node.receiver)}, {self.expr(node.index)}, "
+                        f"{self._site(node.index)})")
+            return (f"__listGet({self.expr(node.receiver)}, {self.expr(node.index)}, "
+                    f"{self._site(node.index)})")
         if isinstance(node, N.MatchExpr):
             return self.match(node)
         raise AssertionError(f"未处理的表达式节点：{type(node).__name__}")
@@ -1024,15 +1241,14 @@ class _JsEmitter:
         raise AssertionError(node.op)
 
     def binary(self, node: N.Binary) -> str:
-        op = node.op
-        left = self.expr(node.left)
-        right = self.expr(node.right)
+        return self.binary_js(node.op, self.expr(node.left), self.expr(node.right),
+                              node.left.ty or "Int", self._site(node))
+
+    def binary_js(self, op: str, left: str, right: str, lty: str, site: str) -> str:
         if op == "and":
             return f"({left} && {right})"
         if op == "or":
             return f"({left} || {right})"
-        lty = node.left.ty or "Int"
-        site = self._site(node)
         if op == "+":
             if lty == "String":
                 return f"({left} + {right})"
@@ -1153,6 +1369,10 @@ class _JsEmitter:
                 return f"__listRemoveAt({recv}, {args[0]}, {site})"
             if name == "contains":
                 return f"__listContains({recv}, {args[0]})"
+            if name == "sort":
+                return f"__listSort({recv})"
+            if name == "sort_by":
+                return f"__listSortBy({recv}, {args[0]}, {site})"
             raise AssertionError(name)
         if base in ("HashMap", "Map"):
             if name == "len":
@@ -1261,7 +1481,7 @@ class _JsEmitter:
             raise AssertionError(name)
         if rty == "Float":
             if name == "to_int":
-                return f"__floatToInt({recv})"
+                return f"__floatToInt({recv}, {site})"
             if name == "to_string":
                 return f"__toText({recv}, false)"
             raise AssertionError(name)
@@ -1290,28 +1510,87 @@ class _JsEmitter:
         lines.append("})()")
         return "\n".join(lines)
 
+    def _compile_pattern(self, pat: N.Pattern, val: str, checks: list[str],
+                         pairs: list[tuple[str, str]], indent: int) -> None:
+        """生成匹配 pat 的 JS 检查语句：不匹配就 return null，绑定值收集到 pairs。"""
+        pad = " " * indent
+        if isinstance(pat, N.WildcardPattern):
+            return
+        if isinstance(pat, N.BindPattern):
+            pairs.append((self.var_name(pat.sym), val))
+            return
+        if isinstance(pat, N.LiteralPattern):
+            lit = self._literal_js(pat.kind, pat.value)
+            checks.append(f"{pad}if (!__eq({val}, {lit})) return null;")
+            return
+        if isinstance(pat, N.CtorPattern):
+            checks.append(f"{pad}if (!({val} && {val}.__v === {_js_str(pat.name)})) return null;")
+            for i, sub in enumerate(pat.args):
+                t = self.tmp("p")
+                checks.append(f"{pad}const {t} = {val}.__f[{i}];")
+                self._compile_pattern(sub, t, checks, pairs, indent)
+            return
+        if isinstance(pat, N.RecordPattern):
+            checks.append(f"{pad}if (!({val} && {val}.__r === true)) return null;")
+            for fname, _, sub in pat.fields:
+                t = self.tmp("p")
+                checks.append(f"{pad}const {t} = {val}.__f[{_js_str(fname)}];")
+                self._compile_pattern(sub, t, checks, pairs, indent)
+            return
+        if isinstance(pat, N.ListPattern):
+            checks.append(
+                f"{pad}if (!Array.isArray({val}) || {val}.length !== {len(pat.items)}) return null;")
+            for i, sub in enumerate(pat.items):
+                t = self.tmp("p")
+                checks.append(f"{pad}const {t} = {val}[{i}];")
+                self._compile_pattern(sub, t, checks, pairs, indent)
+            return
+        raise AssertionError(f"未处理的模式节点：{type(pat).__name__}")
+
+    def _emit_destructure(self, pat: N.Pattern, val: str, lines: list[str], pad: str) -> None:
+        """let 解构：把记录字段（可嵌套）绑定成 const 变量。"""
+        if isinstance(pat, N.WildcardPattern):
+            return
+        if isinstance(pat, N.BindPattern):
+            lines.append(f"{pad}const {self.var_name(pat.sym)} = {val};")
+            return
+        if isinstance(pat, N.RecordPattern):
+            for fname, _, sub in pat.fields:
+                if isinstance(sub, N.WildcardPattern):
+                    continue
+                t = self.tmp("f")
+                lines.append(f"{pad}const {t} = {val}.__f[{_js_str(fname)}];")
+                self._emit_destructure(sub, t, lines, pad)
+            return
+        raise AssertionError(f"let 解构不支持的模式：{type(pat).__name__}")
+
     def match(self, node: N.MatchExpr) -> str:
         s = self.tmp("scrut")
         lines = ["(() => {", f"  const {s} = {self.expr(node.scrutinee)};"]
         for arm in node.arms:
-            if arm.pattern_name == "_" and arm.pattern_kind != "literal":
-                lines.append("  {")
-                lines.extend(self.arm_body(arm, 4))
-                lines.append("  }")
-            elif arm.pattern_kind == "literal":
-                lit = self._literal_js(node.scrutinee.ty, arm.literal)
-                lines.append(f"  if (__eq({s}, {lit})) {{")
-                lines.extend(self.arm_body(arm, 4))
-                lines.append("  }")
+            m = self.tmp("m")
+            p_var = self.tmp("p")
+            checks: list[str] = []
+            pairs: list[tuple[str, str]] = []
+            self._compile_pattern(arm.pattern, p_var, checks, pairs, 4)
+            lines.append(f"  const {m} = (({p_var}) => {{")
+            lines.extend(checks)
+            obj = ", ".join(f"{_js_str(slot)}: {expr}" for slot, expr in pairs)
+            lines.append(f"    return {{{obj}}};")
+            lines.append(f"  }})({s});")
+            lines.append(f"  if ({m} !== null) {{")
+            for slot, _ in pairs:
+                lines.append(f"    const {slot} = {m}[{_js_str(slot)}];")
+            if arm.guard is not None:
+                lines.append(f"    if ({self.expr(arm.guard)}) {{")
+                lines.extend(self.arm_body(arm, 6))
+                lines.append("    }")
             else:
-                lines.append(f"  if ({s}.__v === {_js_str(arm.pattern_name)}) {{")
-                for i, b in enumerate(arm.bindings):
-                    lines.append(f"    const {self.var_name(b.sym)} = {s}.__f[{i}];")
                 lines.extend(self.arm_body(arm, 4))
-                lines.append("  }")
+            lines.append("  }")
         lines.append(
-            f"  __fault(\"E0501\", `match 没有覆盖「${{{s}.__v}}」分支`, "
-            f"\"补上这个分支，或在最后写一个 _ => ...。\", {self._site(node)});"
+            f"  __fault(\"E0501\", `match 没有覆盖这个值的分支`, "
+            f"\"补上对应分支，或在最后写一个 _ => ...。\", {self._site(node)});"
         )
         lines.append("})()")
         return "\n".join(lines)

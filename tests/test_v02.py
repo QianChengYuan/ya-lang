@@ -45,7 +45,7 @@ class V02ErrorTest(unittest.TestCase):
         cases = {
             "E0312": "type Color = | Red | Green\nfn main() {\n    let c: Color = Red\n"
                      "    match c {\n        Blue => print(\"x\")\n        _ => print(\"y\")\n    }\n}",
-            "E0503": "fn main() {\n    let x = [3]\n    match x {\n        _ => print(\"x\")\n    }\n}",
+            "E0503": "fn main() {\n    let x = fn(n: Int) -> Int { n + 1 }\n    match x {\n        _ => print(\"x\")\n    }\n}",
             "E0502": "type Color = | Red | Green\nfn main() {\n    let c: Color = Red\n"
                      "    match c {\n        _ => print(\"兜底\")\n        Red => print(\"红\")\n    }\n}",
             "E0302": "type Shape = | Circle(radius: Float)\nfn main() {\n"
@@ -89,7 +89,8 @@ class V02ErrorTest(unittest.TestCase):
                "}\n")
         self.assertEqual(run_source(src), "小芽:3\n")
         self.assertIn("match 目前只支持枚举、Option、Result、Int、Float、String、Bool",
-                      _error_message("fn main() {\n    match [1] {\n        _ => print(\"任意\")\n    }\n}\n"))
+                      _error_message("fn main() {\n    let f = fn(n: Int) -> Int { n + 1 }\n"
+                                     "    match f {\n        _ => print(\"任意\")\n    }\n}\n"))
 
 
 def _error_message(source: str) -> str:

@@ -23,6 +23,8 @@ _WORD_KINDS = {"IDENT", "KEYWORD", "INT", "FLOAT", "STRING"}
 _BINARY_KINDS = {
     "+", "*", "/", "%", "=", "==", "!=", "<=", ">=", "<", ">", "->", "=>", "|",
     "+=", "-=", "*=", "/=", "%=",
+    "**", "<<", ">>", "&", "^",
+    "**=", "&=", "|=", "^=", "<<=", ">>=",
 }
 _GENERIC_NAMES = {"List", "Option", "Result", "HashMap", "HashSet"}
 _UNARY_PREV_KEYWORDS = {"return", "if", "while", "in", "and", "or", "not", "else", "match"}
@@ -65,13 +67,20 @@ def _roles(tokens: list[Token], prev_line_tok: Token | None, generic_depth: int)
             if depth > 0:
                 role = "gen_gt"
                 depth -= 1
+        elif tok.kind == ">>":
+            # 嵌套泛型收尾：List<List<Int>> 的 >> 紧贴无空格；表达式里的位移则按二元运算符处理
+            if depth >= 2:
+                role = "gen_gt"
+                depth -= 2
         elif tok.kind == "-":
             is_unary = (
                 prev is None
                 or prev.kind in _OPEN_KINDS
                 or prev.kind in _CLOSE_KINDS - {")", "]"}
                 or prev.kind in (",", ":", "=", "=>", "->", "+", "-", "*", "/", "%", "<", ">", "<=", ">=", "==", "!=", ";",
-                                 "+=", "-=", "*=", "/=", "%=")
+                                 "+=", "-=", "*=", "/=", "%=",
+                                 "**", "<<", ">>", "&", "^", "|",
+                                 "**=", "&=", "|=", "^=", "<<=", ">>=")
                 or (prev.kind == "KEYWORD" and prev.text in _UNARY_PREV_KEYWORDS)
             )
             # `)`、`]` 后通常是二元减法；`}` 后一般也是新语句/二元位置，保守按二元处理。
@@ -96,7 +105,7 @@ def _separator(prev: Token, cur: Token, prev_role: str, cur_role: str) -> str:
     if prev_role == "gen_lt":
         return ""
     if prev_role == "gen_gt":
-        return "" if cur.kind in (">", "(") else " "
+        return "" if cur.kind in (">", ">>", "(") else " "
 
     # 区间符号
     if cur.kind in ("..", "..=") or prev.kind in ("..", "..="):
@@ -151,6 +160,12 @@ def _call_generic_ahead(tokens: list[Token], idx: int) -> bool:
             depth -= 1
             if depth == 0:
                 return j + 1 < len(tokens) and tokens[j + 1].kind == "("
+        elif t.kind == ">>":
+            depth -= 2
+            if depth == 0:
+                return j + 1 < len(tokens) and tokens[j + 1].kind == "("
+            if depth < 0:
+                return False
         elif not (t.kind == "IDENT" or t.kind == "," or t.kind in ("(", ")", "->")
                   or (t.kind == "KEYWORD" and t.text == "fn")):
             return False

@@ -802,6 +802,48 @@ class _Interpreter:
             self._overflow(span, what, node)
         return value
 
+    # ---- 幂运算（与 JS 后端的 __ipow / __fpow 逐条对齐）----
+
+    def _int_pow(self, base: int, exp: int, node: Any) -> int:
+        if exp < 0:
+            self.fault("E0710", f"Int 的 ** 指数不能是负数，这里是 {exp}", node.span,
+                       "负数次幂会得到小数，Int 装不下；把底数改成 Float，例如 2.0 ** -1。", node)
+        if exp == 0:
+            return 1
+        if base == 0:
+            return 0
+        # 快速幂；|base| >= 2 时中间结果的绝对值单调不减，提前溢出即可判定最终也溢出
+        result = 1
+        b = base
+        e = exp
+        while e > 0:
+            if e & 1:
+                result = self._check_range(result * b, node.span, "乘方", node)
+            e >>= 1
+            if e > 0:
+                b = self._check_range(b * b, node.span, "乘方", node)
+        return result
+
+    def _float_pow(self, base: float, exp: float, node: Any) -> float:
+        if exp == 0.0 or base == 1.0:
+            return 1.0
+        if base == 0.0 and exp < 0.0:
+            self.fault("E0701", "0 的负数次幂等于除以 0", node.span,
+                       "检查指数是不是负数；0 的正数次幂是 0.0。", node)
+        if base == -1.0 and math.isinf(exp):
+            return 1.0
+        if base < 0.0 and math.isfinite(exp) and exp != math.floor(exp):
+            self.fault("E0711", f"负数 {format_float(base)} 的非整数次幂（{format_float(exp)}）不是实数", node.span,
+                       "把底数改成正数，或把指数改成整数。", node)
+        try:
+            return math.pow(base, exp)
+        except OverflowError:
+            sign = -1.0 if (base < 0.0 and math.isfinite(exp) and exp == math.floor(exp)
+                            and int(exp) % 2 == 1) else 1.0
+            return math.copysign(math.inf, sign)
+        except ValueError:
+            return math.nan
+
     def _eval_binary(self, node: N.Binary) -> Any:
         op = node.op
         # 短路运算
@@ -855,6 +897,26 @@ class _Interpreter:
             if left < 0:
                 r = -r
             return r
+        if op == "**":
+            if isinstance(left, float):
+                return self._float_pow(left, right, node)
+            return self._int_pow(left, right, node)
+        if op == "&":
+            return self._check_range(left & right, node.span, "按位与", node)
+        if op == "|":
+            return self._check_range(left | right, node.span, "按位或", node)
+        if op == "^":
+            return self._check_range(left ^ right, node.span, "按位异或", node)
+        if op == "<<":
+            if right < 0 or right > 63:
+                self.fault("E0712", f"左移的位数必须在 0 到 63 之间，这里是 {right}", node.span,
+                           "移位位数不能是负数，也不能超过 63（Int 是 64 位有符号整数）。", node)
+            return self._check_range(left << right, node.span, "左移", node)
+        if op == ">>":
+            if right < 0 or right > 63:
+                self.fault("E0712", f"右移的位数必须在 0 到 63 之间，这里是 {right}", node.span,
+                           "移位位数不能是负数，也不能超过 63（Int 是 64 位有符号整数）。", node)
+            return left >> right
         if op == "<":
             return left < right
         if op == "<=":

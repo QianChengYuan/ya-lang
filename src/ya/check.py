@@ -112,6 +112,9 @@ HASHABLE_SCALARS = frozenset({"Int", "Float", "Bool", "String"})
 COLLECTION_CTORS = frozenset({"HashMap", "HashSet", "Map", "Set"})
 
 _ARITH = {"+", "-", "*", "/", "%"}
+_POW = {"**"}
+_BIT = {"&", "|", "^"}
+_SHIFT = {"<<", ">>"}
 _ORDER = {"<", "<=", ">", ">="}
 _EQ = {"==", "!="}
 
@@ -583,10 +586,16 @@ class _Checker:
                     (Related(sym.span, f"{target.name} 的类型是 {sym.ty}"),),
                 )
         else:
-            # 复合赋值 x += e 等价于 x = x + e，复用算术检查给出同样的中文诊断
+            # 复合赋值 x += e 等价于 x = x + e，复用算术/位运算检查给出同样的中文诊断
+            if target.ty is None:
+                target.ty = sym.ty  # 供 JS 后端按元素类型选择 Int / Float / String 运算
             rt = self.type_of(node.value)
-            fake = N.Binary(node.span, node.op[:-1], target, node.value)
-            self._check_arith(fake, node.op[:-1], sym.ty, rt)
+            base_op = node.op[:-1]
+            fake = N.Binary(node.span, base_op, target, node.value)
+            if base_op in _BIT or base_op in _SHIFT:
+                self._check_bitwise(fake, base_op, sym.ty, rt)
+            else:
+                self._check_arith(fake, base_op, sym.ty, rt)
         node.ty = "Void"
 
     def _check_index_assign(self, node: N.Assign) -> None:
@@ -609,6 +618,8 @@ class _Checker:
                 "只有列表元素可以写成 xs[i] = 值或 xs[i] += 值；文本不可修改，映射请用 map.insert(key, value)。",
             )
         elem = args[0]
+        if target.ty is None:
+            target.ty = elem  # 供 JS 后端按元素类型选择 Int / Float / String 运算
         if node.op == "=":
             vt = self.type_of(node.value, expected=elem)
             if vt not in ("Error", "Never") and not self.same_type(vt, elem):
@@ -619,8 +630,12 @@ class _Checker:
                 )
         else:
             rt = self.type_of(node.value)
-            fake = N.Binary(node.span, node.op[:-1], target, node.value)
-            self._check_arith(fake, node.op[:-1], elem, rt)
+            base_op = node.op[:-1]
+            fake = N.Binary(node.span, base_op, target, node.value)
+            if base_op in _BIT or base_op in _SHIFT:
+                self._check_bitwise(fake, base_op, elem, rt)
+            else:
+                self._check_arith(fake, base_op, elem, rt)
         node.ty = "Void"
 
     def _check_index(self, node: N.IndexExpr) -> str:
@@ -854,8 +869,11 @@ class _Checker:
                               f"{op} 用来连接两个布尔条件，例如 a > 0 {op} b > 0。")
             return "Bool"
 
-        if op in _ARITH:
+        if op in _ARITH or op in _POW:
             return self._check_arith(node, op, lt, rt)
+
+        if op in _BIT or op in _SHIFT:
+            return self._check_bitwise(node, op, lt, rt)
 
         if op in _ORDER:
             if not self.same_type(lt, rt):
@@ -873,6 +891,26 @@ class _Checker:
             return "Bool"
 
         raise AssertionError(op)
+
+    def _check_bitwise(self, node: N.Binary, op: str, lt: str, rt: str) -> str:
+        """位运算 & | ^ 与移位 << >>：两边都必须是 Int。"""
+        if lt == "Error" or rt == "Error":
+            return "Error"
+        if not self.same_type(lt, rt):
+            self.fail(
+                "E0301",
+                f"{human(lt)} 和 {human(rt)} 不能直接做 {op} 运算",
+                node.span,
+                "位运算的两边必须都是 Int；芽语言不做隐式转换，先把两边转成 Int。",
+                (
+                    Related(node.left.span, f"左边是 {human(lt)}"),
+                    Related(node.right.span, f"右边是 {human(rt)}"),
+                ),
+            )
+        if lt != "Int":
+            self.fail("E0301", f"{human(lt)} 不能做位运算 {op}", node.span,
+                      "位运算和移位只用于 Int；小数与文本请改用算术运算或比较运算。")
+        return "Int"
 
     def _check_arith(self, node: N.Binary, op: str, lt: str, rt: str) -> str:
         if lt == "Error" or rt == "Error":

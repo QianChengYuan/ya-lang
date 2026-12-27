@@ -21,7 +21,7 @@ v0.2 语法：
     match      := "match" expr "{" arm+ "}"
     arm        := pattern "=>" (expr | block)
     pattern    := IDENT ("(" IDENT ("," IDENT)* ")")? | "_"
-    表达式优先级（低→高）：or / and / 比较 / 加减 / 乘除 / 一元 / 成员 / 基本
+    表达式优先级（低→高）：or / and / 比较 / | / ^ / & / << >> / 加减 / 乘除 / 一元 / ** / 成员 / 基本
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from .lex import Token
 
 _TYPE_NAMES = {"Int", "Float", "Bool", "String", "Void"}
 _COMPARE = {"==", "!=", "<", "<=", ">", ">="}
-_ASSIGN_OPS = {"=", "+=", "-=", "*=", "/=", "%="}
+_ASSIGN_OPS = {"=", "+=", "-=", "*=", "/=", "%=", "**=", "&=", "|=", "^=", "<<=", ">>="}
 _CONSTRUCTORS = {"Some", "None", "Ok", "Err"}
 
 
@@ -237,11 +237,11 @@ class _Parser:
             params.append(t.text)
             if self.at(","):
                 self.advance()
-                if self.at(">"):
+                if self.at_gt():
                     break
                 continue
             break
-        self.expect(">", "右尖括号 >", "泛型参数写完后要补上 >，例如 Box<T>。")
+        self.expect_gt("右尖括号 >", "泛型参数写完后要补上 >，例如 Box<T>。")
         return params
 
     def _parse_where(self) -> list[tuple[str, str]]:
@@ -409,10 +409,33 @@ class _Parser:
                     self.advance()
                     continue
                 break
-            gt = self.expect(">", "右尖括号 >", "泛型参数写完后要补上 >，例如 Option<Int>。")
+            gt = self.expect_gt("右尖括号 >", "泛型参数写完后要补上 >，例如 Option<Int>。")
             text = text + "<" + ",".join(args) + ">"
             end = Span(t.line, t.column, gt.column + gt.length - t.column)
         return text, end
+
+    # ---- 泛型收尾：>> 拆分 ----
+
+    def _split_gt(self) -> None:
+        """把当前的 >> 拆成两个 >（嵌套泛型收尾时需要，例如 List<List<Int>>）。"""
+        tok = self.toks[self.i]
+        self.toks[self.i:self.i + 1] = [
+            Token(">", ">", tok.line, tok.column, 1),
+            Token(">", ">", tok.line, tok.column + 1, 1),
+        ]
+
+    def at_gt(self) -> bool:
+        return self.at(">") or self.at(">>")
+
+    def take_gt(self) -> Token:
+        if self.at(">>"):
+            self._split_gt()
+        return self.advance()
+
+    def expect_gt(self, what: str, hint: str) -> Token:
+        if self.at(">>"):
+            self._split_gt()
+        return self.expect(">", what, hint)
 
     def _expect_name(self, what: str) -> Token:
         t = self.cur()
@@ -484,7 +507,7 @@ class _Parser:
         if self.at_kw("type") or self.at_kw("use") or self.at_kw("pub"):
             self.error_at(t, "E0203", f"「{t.text}」只能写在文件最外层",
                           "把这条声明挪到所有函数外面。")
-        # 赋值语句：变量 = 值、列表[下标] = 值，以及复合赋值 += -= *= /= %=
+        # 赋值语句：变量 = 值、列表[下标] = 值，以及复合赋值 += -= *= /= %= **= &= |= ^= <<= >>=
         if t.kind == "IDENT" and self.toks[self.i + 1].kind == "=":
             target = self.advance()
             self.advance()  # =
@@ -599,8 +622,40 @@ class _Parser:
         if self.at_kw("not"):
             op = self.advance()
             return N.Unary(_sp(op), "not", self.parse_comparison())
-        node = self.parse_additive()
+        node = self.parse_bitor()
         while self.cur().kind in _COMPARE:
+            op = self.advance()
+            right = self.parse_bitor()
+            node = N.Binary(_sp(op), op.text, node, right)
+        return node
+
+    def parse_bitor(self) -> N.Node:
+        node = self.parse_bitxor()
+        while self.at("|"):
+            op = self.advance()
+            right = self.parse_bitxor()
+            node = N.Binary(_sp(op), "|", node, right)
+        return node
+
+    def parse_bitxor(self) -> N.Node:
+        node = self.parse_bitand()
+        while self.at("^"):
+            op = self.advance()
+            right = self.parse_bitand()
+            node = N.Binary(_sp(op), "^", node, right)
+        return node
+
+    def parse_bitand(self) -> N.Node:
+        node = self.parse_shift()
+        while self.at("&"):
+            op = self.advance()
+            right = self.parse_shift()
+            node = N.Binary(_sp(op), "&", node, right)
+        return node
+
+    def parse_shift(self) -> N.Node:
+        node = self.parse_additive()
+        while self.at("<<") or self.at(">>"):
             op = self.advance()
             right = self.parse_additive()
             node = N.Binary(_sp(op), op.text, node, right)
@@ -626,7 +681,16 @@ class _Parser:
         if self.at("-"):
             op = self.advance()
             return N.Unary(_sp(op), "-", self.parse_unary())
-        return self.parse_postfix()
+        return self.parse_power()
+
+    def parse_power(self) -> N.Node:
+        """幂运算 ** 右结合，且比一元负号更紧：-2 ** 2 等于 -(2 ** 2)。"""
+        node = self.parse_postfix()
+        if self.at("**"):
+            op = self.advance()
+            right = self.parse_unary()
+            node = N.Binary(_sp(op), "**", node, right)
+        return node
 
     def parse_postfix(self) -> N.Node:
         node = self.parse_primary()
@@ -806,7 +870,7 @@ class _Parser:
         save = self.i
         try:
             lt = self.advance()  # <
-            if self.at(">"):
+            if self.at_gt():
                 return None
             texts: list[str] = []
             while True:
@@ -816,10 +880,10 @@ class _Parser:
                     self.advance()
                     continue
                 break
-            if not self.at(">"):
+            if not self.at_gt():
                 self.i = save
                 return None
-            gt = self.advance()
+            gt = self.take_gt()
             if not self.at("("):
                 self.i = save
                 return None

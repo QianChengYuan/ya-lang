@@ -242,6 +242,52 @@ function __fdiv(a, b, site) {
   }
   return a / b;
 }
+function __ipow(a, b, site) {
+  if (b < 0n) {
+    __fault("E0710", `Int 的 ** 指数不能是负数，这里是 ${b}`,
+      "负数次幂会得到小数，Int 装不下；把底数改成 Float，例如 2.0 ** -1。", site);
+  }
+  if (b === 0n) return 1n;
+  if (a === 0n) return 0n;
+  // 快速幂；与解释器 _int_pow 逐步对齐
+  let result = 1n, base = a, e = b;
+  while (e > 0n) {
+    if (e & 1n) result = __ck(result * base, "乘方", site);
+    e >>= 1n;
+    if (e > 0n) base = __ck(base * base, "乘方", site);
+  }
+  return result;
+}
+function __fpow(a, b, site) {
+  if (b === 0 || a === 1) return 1;
+  if (a === 0 && b < 0) {
+    __fault("E0701", "0 的负数次幂等于除以 0",
+      "检查指数是不是负数；0 的正数次幂是 0.0。", site);
+  }
+  if (a === -1 && !Number.isFinite(b)) return 1;
+  if (a < 0 && Number.isFinite(b) && Math.floor(b) !== b) {
+    __fault("E0711", `负数 ${__formatFloat(a)} 的非整数次幂（${__formatFloat(b)}）不是实数`,
+      "把底数改成正数，或把指数改成整数。", site);
+  }
+  return Math.pow(a, b);
+}
+function __band(a, b, site) { return __ck(a & b, "按位与", site); }
+function __bor(a, b, site) { return __ck(a | b, "按位或", site); }
+function __bxor(a, b, site) { return __ck(a ^ b, "按位异或", site); }
+function __ishl(a, b, site) {
+  if (b < 0n || b > 63n) {
+    __fault("E0712", `左移的位数必须在 0 到 63 之间，这里是 ${b}`,
+      "移位位数不能是负数，也不能超过 63（Int 是 64 位有符号整数）。", site);
+  }
+  return __ck(a << b, "左移", site);
+}
+function __ishr(a, b, site) {
+  if (b < 0n || b > 63n) {
+    __fault("E0712", `右移的位数必须在 0 到 63 之间，这里是 ${b}`,
+      "移位位数不能是负数，也不能超过 63（Int 是 64 位有符号整数）。", site);
+  }
+  return a >> b;
+}
 
 let __depth = 0;
 function __call(fn, site, args) {
@@ -1269,6 +1315,20 @@ class _JsEmitter:
             return f"__idiv({left}, {right}, {site})"
         if op == "%":
             return f"__imod({left}, {right}, {site})"
+        if op == "**":
+            if lty == "Float":
+                return f"__fpow({left}, {right}, {site})"
+            return f"__ipow({left}, {right}, {site})"
+        if op == "&":
+            return f"__band({left}, {right}, {site})"
+        if op == "|":
+            return f"__bor({left}, {right}, {site})"
+        if op == "^":
+            return f"__bxor({left}, {right}, {site})"
+        if op == "<<":
+            return f"__ishl({left}, {right}, {site})"
+        if op == ">>":
+            return f"__ishr({left}, {right}, {site})"
         if op == "==":
             return f"__eq({left}, {right})"
         if op == "!=":

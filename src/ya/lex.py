@@ -29,8 +29,11 @@ KEYWORDS = frozenset(
 
 # 长符号要排在短符号前面，保证最长匹配
 _PUNCT = [
+    "**=", "<<=", ">>=", "&=", "|=", "^=",
+    "**", "<<", ">>",
     "..=", "->", "=>", "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "..",
     "(", ")", "{", "}", "[", "]", ",", ":", ".", "+", "-", "*", "/", "%", "<", ">", "=", "|", ";", "?",
+    "&", "^",
 ]
 
 _ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", '"': '"', "{": "{", "}": "}"}
@@ -180,17 +183,36 @@ class _Scanner:
                 )
 
         text = self.src[start:self.i]
-        if self.peek().isalnum():
+
+        # 科学计数法：1e16、1.5e-3、2E+10；e/E 后面必须是数字，或符号加数字
+        if self.peek() in ("e", "E"):
+            nxt = self.peek(1)
+            if nxt.isdigit() or (nxt in ("+", "-") and self.peek(2).isdigit()):
+                is_float = True
+                self.advance()  # e / E
+                if self.peek() in ("+", "-"):
+                    self.advance()
+                while self.peek().isdigit():
+                    self.advance()
+                text = self.src[start:self.i]
+
+        if self.peek().isalnum() or self.peek() == "_":
             self.fail(
                 "E0103", line, col, len(text) + 1,
                 f"数字 {text} 后面不能直接跟字母",
-                "在数字和名字之间加一个空格，例如 1 + x，或者检查是不是写错了。",
+                "在数字和名字之间加一个空格，例如 1 + x，或者检查是不是写错了。"
+                "科学计数法要写成 1e16、1.5e-3 这样完整的形式。",
             )
 
         clean = text.replace("_", "")
         length = len(text)
         if is_float:
-            value = float(clean)
+            try:
+                value = float(clean)
+            except ValueError:
+                self.fail("E0103", line, col, length, f"数字 {text} 的写法不完整",
+                          "科学计数法要写成 1e16、1.5e-3 这样完整的形式。")
+                raise AssertionError("unreachable")
             if value in (float("inf"), float("-inf")):
                 self.fail("E0103", line, col, length, f"小数 {text} 太大，超出了 Float 的范围", "写一个小一点的数。")
             return Token("FLOAT", text, line, col, length, value)

@@ -283,7 +283,8 @@ class LetDestructure(Node):
 
 @dataclass
 class Assign(Node):
-    # target 是 VarRef 或 IndexExpr；op 为 "=" 或复合赋值 "+=" "-=" "*=" "/=" "%="
+    # target 是 VarRef 或 IndexExpr；op 为 "=" 或复合赋值
+    # "+=" "-=" "*=" "/=" "%=" "**=" "&=" "|=" "^=" "<<=" ">>="
     target: Node
     value: Node
     op: str = "="

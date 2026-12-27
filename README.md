@@ -1,5 +1,7 @@
 # 芽语言（Ya）
 
+[![CI](https://github.com/QianChengYuan/ya-lang/actions/workflows/ci.yml/badge.svg)](https://github.com/QianChengYuan/ya-lang/actions/workflows/ci.yml)
+
 > 一芽初生，终成大树。
 
 芽语言是一门写给中文普通人的**静态强类型**编程语言：源码后缀 `.ya`，语法朴素，报错说人话，让人从第一行代码起就把「类型」这件事想清楚。

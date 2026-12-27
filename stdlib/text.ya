@@ -20,7 +20,7 @@ pub fn is_digits(s: String) -> Bool {
     }
     for i in 0..s.len() {
         let ch = s.at(i)
-        if ch <"0"or ch > "9"{
+        if ch < "0" or ch > "9" {
             return false
         }
     }
@@ -35,7 +35,7 @@ pub fn to_int(s: String) -> Result<Int, String> {
     }
     var start = 0
     let first = text.at(0)
-    if first == "-"or first == "+"{
+    if first == "-" or first == "+" {
         start = 1
     }
     if start >= text.len() {
@@ -43,7 +43,7 @@ pub fn to_int(s: String) -> Result<Int, String> {
     }
     for i in start..text.len() {
         let ch = text.at(i)
-        if ch <"0"or ch > "9"{
+        if ch < "0" or ch > "9" {
             return Err("「{text}」不是整数，出现了字符「{ch}」")
         }
     }
@@ -57,17 +57,17 @@ pub fn to_float(s: String) -> Result<Float, String> {
         return Err("文本是空的，转不了小数")
     }
     var start = 0
-    if text.at(0) == "-"or text.at(0) == "+"{
+    if text.at(0) == "-" or text.at(0) == "+" {
         start = 1
     }
     var dot = -1
     var digits = 0
     for i in start..text.len() {
         let ch = text.at(i)
-        if ch == "."and dot == -1 {
+        if ch == "." and dot == -1 {
             dot = i
         } else {
-            if ch <"0"or ch > "9"{
+            if ch < "0" or ch > "9" {
                 return Err("「{text}」不是小数，出现了字符「{ch}」")
             }
             digits = digits + 1

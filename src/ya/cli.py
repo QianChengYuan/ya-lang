@@ -16,8 +16,9 @@
 from __future__ import annotations
 
 import argparse
+import difflib
+import io
 import os
-import subprocess
 import sys
 from pathlib import Path
 
@@ -47,7 +48,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_check = sub.add_parser("check", help="只做类型检查，不运行")
     p_check.add_argument("file", nargs="?", help="要检查的 .ya 文件（省略时检查当前项目入口）")
 
-    p_build = sub.add_parser("build", help="产出发布物：.mjs 与浏览器页面 .html（v0.5）")
+    p_build = sub.add_parser("build", help="产出 .mjs 与浏览器命令行式交互页 .html")
     p_build.add_argument("file", nargs="?", help="要构建的 .ya 文件（省略时构建当前项目入口）")
     p_build.add_argument("-o", "--out", default=None,
                          help="输出的 .mjs 路径（默认 dist/<名字>.mjs；同名 .html 自动生成）")
@@ -55,13 +56,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_new = sub.add_parser("new", help="生成项目骨架（v0.5）")
     p_new.add_argument("name", help="项目名（英文，例如 hello-ya）")
 
-    p_fmt = sub.add_parser("fmt", help="统一代码风格（v0.3）")
-    p_fmt.add_argument("path", nargs="+", help="要格式化的 .ya 文件或目录")
+    p_fmt = sub.add_parser("fmt", help="统一代码风格（省略路径时默认当前目录）")
+    p_fmt.add_argument("path", nargs="*", default=None, help="要格式化的 .ya 文件或目录（默认当前目录）")
     p_fmt.add_argument("--check", action="store_true", help="只检查是否已格式化，不写回")
 
-    p_test = sub.add_parser("test", help="运行 *_test.ya 断言测试（v0.3）")
-    p_test.add_argument("path", nargs="?", default="tests/ya",
-                        help="测试目录（默认 tests/ya）")
+    p_test = sub.add_parser("test", help="运行 *_test.ya 测试（支持 main 或独立 test_ 函数）")
+    p_test.add_argument("path", nargs="?", default=None,
+                        help="测试文件或目录（默认项目的 tests/ya，无项目时当前目录下 tests/ya）")
     sub.add_parser("repl", help="交互式执行（v0.4）")
     sub.add_parser("lsp", help="启动语言服务器（stdio LSP，提供诊断、悬停、补全与跳转）")
 
@@ -217,8 +218,8 @@ def build_file(filename: str | None = None, out: str | None = None) -> int:
         return 1
 
     print(f"构建完成：{_display_path(out_mjs)}")
-    print(f"浏览器页面：{_display_path(out_html)}")
-    print("提示：双击 HTML 可在浏览器里直接打开；也可以用 node 运行 .mjs 文件。")
+    print(f"浏览器交互页：{_display_path(out_html)}")
+    print("提示：双击 HTML 可作为命令行式交互页直接打开（弹窗输入，非按钮表单界面）；也可以用 node 运行 .mjs 文件。")
     return 0
 
 
@@ -277,9 +278,10 @@ def pack_project_cli(index_dir: str | None = None, out_dir: str | None = None) -
     return 0
 
 
-def fmt_path(paths: list[str], check_only: bool = False) -> int:
+def fmt_path(paths: list[str] | None, check_only: bool = False) -> int:
     from .fmt import format_source
 
+    paths = list(paths) if paths else ["."]
     files: list[Path] = []
     for name in paths:
         path = Path(name)
@@ -308,6 +310,14 @@ def fmt_path(paths: list[str], check_only: bool = False) -> int:
                 print(f"已格式化：{f}")
             else:
                 print(f"需要格式化：{f}", file=sys.stderr)
+                diff = list(difflib.unified_diff(
+                    source.splitlines(), formatted.splitlines(),
+                    fromfile=f"{_display_path(f)}（当前）", tofile=f"{_display_path(f)}（格式化后）",
+                    lineterm="",
+                ))
+                shown = diff if len(diff) <= 120 else diff[:120] + [f"…（差异过长，省略其余 {len(diff) - 120} 行）"]
+                for line in shown:
+                    print(line, file=sys.stderr)
     if check_only:
         if changed:
             print(f"有 {changed} 个文件需要格式化；运行 ya fmt 统一风格。", file=sys.stderr)
@@ -318,38 +328,90 @@ def fmt_path(paths: list[str], check_only: bool = False) -> int:
     return 0
 
 
-def test_path(dirname: str) -> int:
-    cwd = Path.cwd()
-    path = Path(dirname)
-    if not path.is_absolute():
-        path = (cwd / path).resolve()
+def test_path(dirname: str | None = None) -> int:
+    from . import nodes as N
+    from .eval import evaluate_function
+
+    original_cwd = Path.cwd()
+    try:
+        project = find_project(original_cwd)
+    except ProjectError as err:
+        _print_project_error(err)
+        return 1
+
+    if dirname is None:
+        base = project.root if project is not None else original_cwd
+        path = (base / "tests" / "ya").resolve()
+        shown_dir = str(Path("tests") / "ya")
+        run_cwd = base
+    else:
+        path = Path(dirname)
+        path = path.resolve() if path.is_absolute() else (original_cwd / path).resolve()
+        shown_dir = dirname
+        run_cwd = project.root if (project is not None and project.root in path.parents) else original_cwd
+
     cases = sorted(path.rglob("*_test.ya")) if path.is_dir() else ([path] if path.is_file() else [])
     if not cases:
-        print(f"错误[E0001]  在 {dirname} 下没有找到 *_test.ya 测试文件", file=sys.stderr)
+        print(f"错误[E0001]  在 {shown_dir} 下没有找到 *_test.ya 测试文件", file=sys.stderr)
         print("  提示：测试文件要以 _test.ya 结尾，例如 tests/ya/stdlib_test.ya。", file=sys.stderr)
         return 1
 
-    env = dict(os.environ)
-    env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1]) + os.pathsep + env.get("PYTHONPATH", "")
-    env["PYTHONIOENCODING"] = "utf-8"
+    previous_cwd = Path.cwd()
     passed = 0
-    for case in cases:
-        try:
-            rel = case.resolve().relative_to(cwd)
-        except ValueError:
-            rel = case
-        result = subprocess.run(
-            [sys.executable, "-m", "ya", "run", str(rel)],
-            cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8",
-        )
-        if result.returncode == 0:
-            passed += 1
-            print(f"通过：{rel}")
-        else:
-            print(f"失败：{rel}", file=sys.stderr)
-            print(result.stderr.rstrip(), file=sys.stderr)
-    total = len(cases)
+    total = 0
+    failed_names: list[str] = []
+    try:
+        os.chdir(run_cwd)
+        for case in cases:
+            try:
+                rel: Path | str = case.resolve().relative_to(original_cwd)
+            except ValueError:
+                rel = case
+            try:
+                module = compile_entry(case, project=project)
+            except (CompileError, RuntimeFault) as err:
+                total += 1
+                failed_names.append(str(rel))
+                print(f"失败：{rel}", file=sys.stderr)
+                for d in err.diagnostics:
+                    print(render(d, d.path or case.name, d.source or ""), file=sys.stderr)
+                continue
+
+            items = module.program.items
+            main_decl = next((it for it in items if isinstance(it, N.FnDecl) and it.name == "main"), None)
+            test_decls = [it for it in items if isinstance(it, N.FnDecl) and it.name.startswith("test_")]
+            # 兼容模式：有 main 的文件整文件运行一次；无 main 时按 test_ 函数逐个隔离运行。
+            if main_decl is not None or not test_decls:
+                units: list[tuple[str, str, N.FnDecl | None]] = [(str(rel), "main", main_decl)]
+            else:
+                units = [(f"{rel}::{fn.name}", fn.name, fn) for fn in test_decls]
+
+            for label, target_name, fn_decl in units:
+                total += 1
+                if fn_decl is not None and fn_decl.name != "main" and (fn_decl.params or fn_decl.ret is not None):
+                    failed_names.append(label)
+                    print(f"失败：{label}", file=sys.stderr)
+                    print("  提示：测试函数必须写成无参数、省略返回类型的 fn test_名字() { ... } 形式。", file=sys.stderr)
+                    continue
+                buf = io.StringIO()
+                try:
+                    evaluate_function(module.program, target_name, out=buf, inp=io.StringIO(""))
+                except (CompileError, RuntimeFault) as err:
+                    failed_names.append(label)
+                    print(f"失败：{label}", file=sys.stderr)
+                    if buf.getvalue():
+                        print(buf.getvalue().rstrip(), file=sys.stderr)
+                    for d in err.diagnostics:
+                        print(render(d, d.path or case.name, d.source or module.source), file=sys.stderr)
+                else:
+                    passed += 1
+                    print(f"通过：{label}")
+    finally:
+        os.chdir(previous_cwd)
+
     print(f"测试通过：{passed} / {total}")
+    if failed_names:
+        print("未通过：" + "、".join(failed_names), file=sys.stderr)
     return 0 if passed == total else 1
 
 

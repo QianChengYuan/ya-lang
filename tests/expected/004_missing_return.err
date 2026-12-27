@@ -1,7 +1,9 @@
 错误[E0305]  004_missing_return.ya:5:5
+   3 |
    4 | fn double(n: Int) -> Int {
      |                      ^^^ 这里声明了返回类型 Int
    5 |     print(n)
      |     ^^^^^ 函数 double 声明了返回 Int，但函数体没有算出这个值
+   6 | }
 
   提示：把函数体的最后一句写成能算出 Int 的表达式，或者用 return 提前返回一个值。

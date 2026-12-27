@@ -24,12 +24,22 @@ from . import __version__
 from . import nodes as N
 from .diagnostics import CompileError, Span
 from .modules import Session
+from .types import human
 
 KEYWORDS = [
     "fn", "let", "var", "if", "else", "match", "for", "in", "while", "return",
-    "type", "use", "pub", "true", "false", "and", "or", "not",
+    "break", "continue", "type", "use", "pub", "true", "false", "and", "or", "not",
     "Some", "None", "Ok", "Err",
 ]
+
+BUILTIN_SIGNATURES: dict[str, tuple[str, list[str]]] = {
+    "print": ("print(value, ...)", ["value（任意类型的可打印值）"]),
+    "input": ("input() -> String", []),
+    "read_file": ("read_file(path: String) -> Result<String, String>", ["path: String"]),
+    "write_file": ("write_file(path: String, content: String) -> Result<Bool, String>", ["path: String", "content: String"]),
+    "random": ("random() -> Float", []),
+    "abort": ("abort(message: String) -> Never", ["message: String"]),
+}
 
 BUILTIN_DOCS = {
     "print": "print(...) — 打印内容到标准输出",
@@ -65,6 +75,9 @@ LIST_METHODS = [
     ("len", "len() -> Int · 列表长度"),
     ("get", "get(index: Int) -> 元素类型 · 按下标取值"),
     ("push", "push(value: 元素类型) · 末尾追加一个元素"),
+    ("set", "set(index: Int, value: 元素类型) · 原位替换指定位置元素"),
+    ("remove_at", "remove_at(index: Int) -> 元素类型 · 移除并返回指定位置元素"),
+    ("contains", "contains(value: 元素类型) -> Bool · 是否包含该元素"),
 ]
 
 
@@ -146,8 +159,8 @@ def _fn_signature(sym: Any, name: str) -> str:
     params: list[str] = []
     if isinstance(decl, N.FnDecl):
         for p in decl.params:
-            params.append(f"{p.name}: {p.type_name}")
-        ret = decl.ret
+            params.append(f"{p.name}: {human(p.type_name)}")
+        ret = human(decl.ret) if decl.ret else decl.ret
     else:
         types = getattr(sym, "params", []) or []
         params = list(types)
@@ -203,6 +216,8 @@ class YLanguageServer:
         self.notify = notify  # notify(method: str, params: dict) -> None
         self.docs: dict[str, dict[str, Any]] = {}
         self.compiled: dict[str, tuple[Session, N.Program]] = {}
+        self.last_good: dict[str, tuple[Session, N.Program]] = {}
+        self.diags: dict[str, list[tuple[Any, str]]] = {}
         self.last_diag_uris: set[str] = set()
         self.shutdown_requested = False
         self.exit_code: int | None = None
@@ -238,6 +253,7 @@ class YLanguageServer:
                 uri = params.get("textDocument", {}).get("uri")
                 self.docs.pop(uri, None)
                 self.compiled.pop(uri, None)
+                self.last_good.pop(uri, None)
                 self.notify("textDocument/publishDiagnostics", {"uri": uri, "diagnostics": []})
             elif method == "textDocument/hover":
                 result = self._hover(params)
@@ -245,6 +261,10 @@ class YLanguageServer:
                 result = self._definition(params)
             elif method == "textDocument/completion":
                 result = self._completion(params)
+            elif method == "textDocument/codeAction":
+                result = self._code_action(params)
+            elif method == "textDocument/signatureHelp":
+                result = self._signature_help(params)
             else:
                 if msg_id is not None:
                     return {
@@ -272,6 +292,8 @@ class YLanguageServer:
                 "hoverProvider": True,
                 "definitionProvider": True,
                 "completionProvider": {"triggerCharacters": ["."]},
+                "codeActionProvider": True,
+                "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
             },
             "serverInfo": {"name": "ya-lsp", "version": __version__},
         }
@@ -302,16 +324,21 @@ class YLanguageServer:
     def _check_and_publish(self, uri: str) -> None:
         path = uri_to_path(uri)
         text = self.docs[uri]["text"]
-        # 清除上一轮发布的全部诊断位置
+        # 清除上一轮发布的全部诊断位置与对应的原始诊断对象
         for old_uri in self.last_diag_uris:
-            self.notify("textDocument/publishDiagnostics", {"uri": old_uri, "diagnostics": []})
+            if old_uri != uri:
+                self.notify("textDocument/publishDiagnostics", {"uri": old_uri, "diagnostics": []})
+            self.diags.pop(old_uri, None)
         self.last_diag_uris.clear()
 
         grouped: dict[str, list[dict[str, Any]]] = {}
+        grouped_diags: dict[str, list[tuple[Any, str]]] = {}
         try:
             session = Session(path, source_overrides={path: text})
             module = session.compile()
             self.compiled[uri] = (session, module.program)
+            self.last_good[uri] = (session, module.program)
+            self.diags[uri] = []
         except CompileError as err:
             self.compiled.pop(uri, None)
             # 为已加载但报错模块建立 path → source 索引，尽量把跨模块诊断放到正确文件上
@@ -338,6 +365,7 @@ class YLanguageServer:
                     "message": message,
                 }
                 grouped.setdefault(target_uri, []).append(item)
+                grouped_diags.setdefault(target_uri, []).append((diag, target_src))
 
         for target_uri in set(grouped) or {uri}:
             # 若只涉及当前文档，强制使用客户端原始 uri（保持与 docs 字典键一致）
@@ -346,6 +374,7 @@ class YLanguageServer:
                 "uri": out_uri,
                 "diagnostics": grouped.get(target_uri, []),
             })
+            self.diags[out_uri] = grouped_diags.get(target_uri, [])
             self.last_diag_uris.add(out_uri)
 
     @staticmethod
@@ -443,20 +472,129 @@ class YLanguageServer:
                     target_src = source
         return {"uri": target_uri, "range": to_lsp_range(span, target_src)}
 
+    def _code_action(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+        uri = params.get("textDocument", {}).get("uri", "")
+        if uri not in self.docs or not self.diags.get(uri):
+            return []
+        source = self.docs[uri]["text"]
+        lines = source.split("\n")
+        req_range = params.get("range", {})
+        req_start_line = int(req_range.get("start", {}).get("line", 0))
+        req_end_line = int(req_range.get("end", {}).get("line", req_start_line))
+        actions: list[dict[str, Any]] = []
+
+        def edit_range(line_idx: int, c0: int, c1: int) -> dict[str, Any]:
+            text_line = lines[line_idx]
+            u0 = _utf16_len(text_line[:c0])
+            u1 = _utf16_len(text_line[:c1])
+            return {
+                "start": {"line": line_idx, "character": u0},
+                "end": {"line": line_idx, "character": u1},
+            }
+
+        for diag, diag_src in self.diags[uri]:
+            # 非当前文档的关联模块诊断不在当前缓冲区里改字
+            if diag_src != source:
+                continue
+            line0 = diag.span.line - 1
+            if line0 > req_end_line or line0 < req_start_line:
+                continue
+            if diag.code == "E0403" and 0 <= line0 < len(lines):
+                rest = lines[line0][max(0, diag.span.column - 1):]
+                m = re.match(r"\w+", rest)
+                if not m:
+                    continue
+                name = m.group(0)
+                found: tuple[int, int, int] | None = None
+                for li in range(min(line0, len(lines) - 1), -1, -1):
+                    lm = re.search(r"\b(let)\s+" + re.escape(name) + r"\b", lines[li])
+                    if lm:
+                        found = (li, lm.start(1), lm.end(1))
+                        break
+                if found is not None:
+                    li, c0, c1 = found
+                    actions.append({
+                        "title": f"把 let {name} 改成 var {name}（允许重新赋值）",
+                        "kind": "quickfix",
+                        "edit": {"changes": {uri: [{"range": edit_range(li, c0, c1), "newText": "var"}]}},
+                    })
+            elif diag.code == "E0202" and source.count("{") - source.count("}") == 1:
+                last_line = len(lines) - 1
+                last_col = len(lines[-1])
+                new_text = "\n}" if lines[-1].strip() else "}"
+                actions.append({
+                    "title": "在文件末尾补上缺少的 }",
+                    "kind": "quickfix",
+                    "edit": {"changes": {uri: [{"range": edit_range(last_line, last_col, last_col), "newText": new_text}]}},
+                })
+        return actions
+
+    @staticmethod
+    def _prefix_before_cursor(line_text: str, char0: int) -> str:
+        """把 LSP 的 UTF-16 character 偏移正确转成 Python 字符串前缀。"""
+        units = 0
+        for idx, ch in enumerate(line_text):
+            next_units = units + _utf16_len(ch)
+            if next_units > char0:
+                return line_text[:idx]
+            units = next_units
+        return line_text
+
+    def _analysis_sessions(self, uri: str, source: str, line0: int) -> list[Session]:
+        """依次返回可分析的 Session：当前文本、替换未完成点号表达式后的文本、最近成功快照。"""
+        path = uri_to_path(uri)
+        sessions: list[Session] = []
+
+        def try_compile(text: str) -> None:
+            try:
+                sess = Session(path, source_overrides={path: text})
+                sess.compile()
+            except CompileError:
+                return
+            if all(s.entry is not sess.entry for s in sessions):
+                sessions.append(sess)
+
+        try_compile(source)
+        lines = source.split("\n")
+        if 0 <= line0 < len(lines):
+            m = re.search(r"\w+\s*\.\s*[\w]*$", lines[line0])
+            if m:
+                patched = list(lines)
+                patched[line0] = lines[line0][:m.start()] + "0" + lines[line0][m.end():]
+                try_compile("\n".join(patched))
+        last = self.compiled.get(uri) or self.last_good.get(uri)
+        if last is not None and all(s.entry is not last[0].entry for s in sessions):
+            sessions.append(last[0])
+        return sessions
+
     def _completion(self, params: dict[str, Any]) -> list[dict[str, Any]]:
         uri, _path, source, line0, char0 = self._context(params)
         lines = source.split("\n")
         line_text = lines[line0] if 0 <= line0 < len(lines) else ""
-        # 取光标前前缀文本（UTF-16 偏移近似转码点索引，ASCII 场景完全一致）
-        prefix = line_text[:min(len(line_text), char0)]
+        prefix = self._prefix_before_cursor(line_text, char0)
         items: dict[str, dict[str, Any]] = {}
 
         member_match = re.search(r"(\w+)\s*\.\s*[\w]*$", prefix)
         if member_match:
-            var_name = member_match.group(1)
-            ty = self._ty_of_name(uri, source, var_name)
-            methods = self._methods_for_type(ty)
-            for m_name, detail in methods:
+            name = member_match.group(1)
+            for sess in self._analysis_sessions(uri, source, line0):
+                imp = sess.entry.imports.get(name) if sess.entry is not None else None
+                if imp is not None:
+                    for fn_name, sym in imp.functions.items():
+                        if sym.pub:
+                            items[fn_name] = {"label": fn_name, "kind": 3, "detail": _fn_signature(sym, fn_name)}
+                    for t_name, ti in imp.types.items():
+                        if not ti.pub:
+                            continue
+                        items.setdefault(t_name, {"label": t_name, "kind": 7, "detail": f"type {t_name}"})
+                        for v in ti.variants:
+                            field_types = [f[2] for f in v.fields]
+                            detail = (f"{v.name}({', '.join(field_types)})" if field_types else v.name)
+                            items.setdefault(v.name, {"label": v.name, "kind": 4, "detail": detail})
+                    if items:
+                        return sorted(items.values(), key=lambda x: x["label"])
+            ty = self._ty_of_name(uri, source, name, line0)
+            for m_name, detail in self._methods_for_type(ty):
                 items[m_name] = {"label": m_name, "kind": 2, "detail": detail}
             return sorted(items.values(), key=lambda x: x["label"])
 
@@ -465,13 +603,11 @@ class YLanguageServer:
         for b_name, doc in BUILTIN_DOCS.items():
             items[b_name] = {"label": b_name, "kind": 3, "detail": doc}
 
-        # 当前缓冲区中的声明（包括未通过编译的新代码）
         for m in re.finditer(r"\b(?:fn|let|var|type)\s+([^\W\d]\w*)", source):
             word = m.group(1)
             items.setdefault(word, {"label": word, "kind": 6, "detail": "当前文件声明的名字"})
 
-        # 最近一次成功编译的类型、函数、构造器与导入模块
-        snapshot = self.compiled.get(uri)
+        snapshot = self.compiled.get(uri) or self.last_good.get(uri)
         if snapshot is not None:
             session, _prog = snapshot
             entry = session.entry
@@ -488,21 +624,14 @@ class YLanguageServer:
 
         return sorted(items.values(), key=lambda x: x["label"])
 
-    def _ty_of_name(self, uri: str, source: str, var_name: str) -> str:
-        snapshot = self.compiled.get(uri)
-        if snapshot is not None:
-            _session, prog = snapshot
-            for node in _iter_nodes(prog):
-                if isinstance(node, (N.VarDecl, N.VarRef)) and node.name == var_name and node.ty:
-                    return node.ty
-        path = uri_to_path(uri)
-        try:
-            prog = Session(path, source_overrides={path: source}).compile().program
-        except CompileError:
-            return ""
-        for node in _iter_nodes(prog):
-            if isinstance(node, (N.VarDecl, N.VarRef)) and node.name == var_name and node.ty:
-                return node.ty
+    def _ty_of_name(self, uri: str, source: str, var_name: str, line0: int = 0) -> str:
+        for sess in self._analysis_sessions(uri, source, line0):
+            for node in _iter_nodes(sess.entry.program):
+                if isinstance(node, (N.VarDecl, N.VarRef, N.Param)) and node.name == var_name:
+                    sym = getattr(node, "sym", None)
+                    ty = (sym.ty if sym is not None else None) or getattr(node, "ty", None)
+                    if ty and ty not in ("Void", "Error"):
+                        return ty
         return ""
 
     @staticmethod
@@ -512,8 +641,82 @@ class YLanguageServer:
         for key in ("String", "Int", "Float", "Bool"):
             if ty == key or ty.endswith("." + key):
                 return MEMBER_METHODS[key]
-        # 未识别类型时给常用 String 方法帮助新手探索
-        return MEMBER_METHODS["String"]
+        # 未知类型不瞎猜 String 方法，避免把模块名/拼错的变量误导成字符串。
+        return []
+
+    def _signature_help(self, params: dict[str, Any]) -> dict[str, Any] | None:
+        uri, _path, source, line0, char0 = self._context(params)
+        lines = source.split("\n")
+        line_text = lines[line0] if 0 <= line0 < len(lines) else ""
+        prefix = self._prefix_before_cursor(line_text, char0)
+
+        stack: list[tuple[int, int]] = []  # (左括号下标, 当前第几个参数)
+        in_str = False
+        escaped = False
+        for idx, ch in enumerate(prefix):
+            if in_str:
+                if escaped:
+                    escaped = False
+                elif ch == "\\":
+                    escaped = True
+                elif ch == '"':
+                    in_str = False
+                continue
+            if ch == '"':
+                in_str = True
+            elif ch == "(":
+                stack.append((idx, 0))
+            elif ch == ")":
+                if stack:
+                    stack.pop()
+            elif ch == "," and stack:
+                pos, count = stack[-1]
+                stack[-1] = (pos, count + 1)
+        if not stack:
+            return None
+        open_pos, active_param = stack[-1]
+        m = re.search(r"([\w.]+)\s*$", prefix[:open_pos])
+        if not m:
+            return None
+        ref = m.group(1)
+        qualifier, _, simple_name = ref.rpartition(".")
+
+        candidates: list[tuple[str, list[str]]] = []
+        for sess in self._analysis_sessions(uri, source, line0):
+            if sess.entry is None:
+                continue
+            if qualifier:
+                imp = sess.entry.imports.get(qualifier)
+                sym = imp.functions.get(simple_name) if imp is not None else None
+                if sym is not None and sym.pub:
+                    candidates = self._signature_from_sym(sym, f"{qualifier}.{simple_name}")
+            else:
+                sym = sess.entry.functions.get(simple_name)
+                if sym is not None:
+                    candidates = self._signature_from_sym(sym, simple_name)
+            if candidates:
+                break
+        if not candidates and not qualifier and simple_name in BUILTIN_SIGNATURES:
+            label, plist = BUILTIN_SIGNATURES[simple_name]
+            candidates = [(label, plist)]
+        if not candidates:
+            return None
+        label, plist = candidates[0]
+        return {
+            "signatures": [{"label": label, "parameters": [{"label": p} for p in plist]}],
+            "activeSignature": 0,
+            "activeParameter": min(active_param, max(0, len(plist) - 1)),
+        }
+
+    @staticmethod
+    def _signature_from_sym(sym: Any, label_name: str) -> list[tuple[str, list[str]]]:
+        label = _fn_signature(sym, label_name)
+        decl = getattr(sym, "decl", None)
+        if isinstance(decl, N.FnDecl):
+            plist = [f"{p.name}: {human(p.type_name)}" for p in decl.params]
+        else:
+            plist = list(sym.params or [])
+        return [(label, plist)]
 
 
 # ---- stdio JSON-RPC 主循环 ----

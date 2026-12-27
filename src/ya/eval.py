@@ -53,10 +53,18 @@ class RecordValue:
 
 
 class _Return(Exception):
-    """return 语句的内部控制流信号。"""
+    """return 语句（以及 ? 提前传播）的内部控制流信号。"""
 
     def __init__(self, value: Any) -> None:
         self.value = value
+
+
+class _Break(Exception):
+    """跳出最内层循环的内部信号。"""
+
+
+class _Continue(Exception):
+    """跳到最内层循环下一次迭代的内部信号。"""
 
 
 class _Interpreter:
@@ -178,12 +186,18 @@ class _Interpreter:
         if isinstance(node, N.ReturnStmt):
             val = self._eval_expr(node.value) if node.value is not None else VOID
             raise _Return(val)
+        if isinstance(node, N.BreakStmt):
+            raise _Break()
+        if isinstance(node, N.ContinueStmt):
+            raise _Continue()
         if isinstance(node, N.WhileStmt):
             while self._truth(self._eval_expr(node.cond)):
                 try:
                     self._eval_block(node.body)
-                except _Return:
-                    raise
+                except _Break:
+                    break
+                except _Continue:
+                    continue
             return
         if isinstance(node, N.ForRangeStmt):
             iterable = node.iterable
@@ -203,7 +217,12 @@ class _Interpreter:
                 values = list(self._eval_expr(iterable))
             for v in values:
                 self.env[node.var.sym] = v
-                self._eval_block(node.body, new_frame=False)
+                try:
+                    self._eval_block(node.body, new_frame=False)
+                except _Break:
+                    break
+                except _Continue:
+                    continue
             return
         if isinstance(node, N.Block):
             self._eval_block(node)
@@ -231,6 +250,11 @@ class _Interpreter:
             return self._load(node.sym)
         if isinstance(node, N.Unary):
             return self._eval_unary(node)
+        if isinstance(node, N.TryExpr):
+            val = self._eval_expr(node.operand)
+            if isinstance(val, EnumValue) and val.variant in ("Err", "None"):
+                raise _Return(val)
+            return val.fields[0]
         if isinstance(node, N.Binary):
             return self._eval_binary(node)
         if isinstance(node, N.Call):
@@ -256,6 +280,12 @@ class _Interpreter:
         if isinstance(node, N.RecordLit):
             return RecordValue(node.type_info.name if node.type_info else node.type_name,
                                {fname: self._eval_expr(value) for fname, _, value in node.fields})
+        if isinstance(node, N.RecordUpdate):
+            base_val = self._eval_expr(node.base)
+            merged = dict(base_val.fields)
+            for fname, _, value in node.fields:
+                merged[fname] = self._eval_expr(value)
+            return RecordValue(base_val.type_name, merged)
         if isinstance(node, N.FieldAccess):
             rec = self._eval_expr(node.receiver)
             if isinstance(rec, RecordValue) and node.name in rec.fields:
@@ -268,21 +298,28 @@ class _Interpreter:
 
     def _eval_match(self, node: N.MatchExpr) -> Any:
         scrut = self._eval_expr(node.scrutinee)
-        if not isinstance(scrut, EnumValue):
-            self.fault("E0503", "match 只能作用在枚举值上", node.scrutinee.span,
-                       "检查被匹配的值的类型。", node)
-        arm = next((a for a in node.arms if a.pattern_name == scrut.variant), None)
-        if arm is None:
-            arm = next((a for a in node.arms if a.pattern_name == "_"), None)
-        if arm is None:
-            self.fault("E0501", f"match 没有覆盖「{scrut.variant}」分支", node.span,
-                       "补上这个分支，或在最后写一个 _ => ...。", node)
+        chosen: N.MatchArm | None = None
+        for candidate in node.arms:
+            if candidate.pattern_kind == "literal":
+                if candidate.literal == scrut:
+                    chosen = candidate
+                    break
+            elif candidate.pattern_name == "_":
+                chosen = candidate
+                break
+            elif isinstance(scrut, EnumValue) and candidate.pattern_name == scrut.variant:
+                chosen = candidate
+                break
+        if chosen is None:
+            self.fault("E0501", "match 没有覆盖这个值的分支", node.span,
+                       "补上对应分支，或在最后写一个 _ => ...。", node)
         added: list[Sym] = []
         try:
-            for b, v in zip(arm.bindings, scrut.fields):
+            fields = scrut.fields if isinstance(scrut, EnumValue) else ()
+            for b, v in zip(chosen.bindings, fields):
                 self.env[b.sym] = v
                 added.append(b.sym)
-            return self._eval_expr(arm.body)
+            return self._eval_expr(chosen.body)
         finally:
             for s in added:
                 self.env.pop(s, None)
@@ -541,6 +578,26 @@ class _Interpreter:
             if name == "push":
                 recv.append(self._eval_expr(node.args[0]))
                 return VOID
+
+            def check_list_index(idx: int) -> None:
+                if idx < 0 or idx >= len(recv):
+                    self.fault("E0705",
+                               f"列表下标 {idx} 越界了，列表一共有 {len(recv)} 个元素（下标 0 到 {len(recv) - 1}）",
+                               span, "检查下标范围，或用 len() 先确认列表长度。", node)
+
+            if name == "set":
+                idx = self._eval_expr(node.args[0])
+                val = self._eval_expr(node.args[1])
+                check_list_index(idx)
+                recv[idx] = val
+                return VOID
+            if name == "remove_at":
+                idx = self._eval_expr(node.args[0])
+                check_list_index(idx)
+                return recv.pop(idx)
+            if name == "contains":
+                target = self._eval_expr(node.args[0])
+                return any(item == target for item in recv)
             raise AssertionError(name)
         if name == "to_string":
             return self._to_text(recv)
@@ -562,6 +619,28 @@ def new_interpreter(out: Optional[TextIO] = None,
     """创建一个可跨多次输入复用的求值器（REPL 会话用）。"""
     return _Interpreter(out if out is not None else sys.stdout,
                         inp if inp is not None else sys.stdin)
+
+
+def evaluate_function(program: N.Program, fn_name: str, out: Optional[TextIO] = None,
+                      inp: Optional[TextIO] = None) -> None:
+    """在新的解释器状态中调用指定无参函数（供 ya test 隔离执行独立测试用例）。"""
+    interp = _Interpreter(out if out is not None else sys.stdout,
+                          inp if inp is not None else io.StringIO(""))
+    for fn in program.items:
+        if isinstance(fn, N.FnDecl) and getattr(fn, "sym", None) is not None:
+            interp.functions[fn.name] = fn.sym
+    target = interp.functions.get(fn_name)
+    if target is None:
+        raise CompileError([Diagnostic(
+            "E0401", f"程序里找不到函数「{fn_name}」", Span(1, 1, 1),
+            "在测试文件里写 fn main() { ... } 或一个无参数的 fn test_名字() { ... }。",
+        )])
+    if target.decl.params:
+        raise CompileError([Diagnostic(
+            "E0302", f"测试入口函数 {fn_name} 不能有参数", target.span,
+            f"把函数头改成 fn {fn_name}() {{ ... }} 的无参数形式。",
+        )])
+    interp._call(target, [], Span(1, 1, 1))
 
 
 def evaluate(program: N.Program, out: Optional[TextIO] = None,

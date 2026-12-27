@@ -19,7 +19,7 @@ pub fn quote_each(items: List<String>, sep: String) -> String {
         if i > 0 {
             out = out + sep
         }
-        out = out + "["+ s + "]"
+        out = out + "[" + s + "]"
         i = i + 1
     }
     return out

@@ -1,5 +1,7 @@
 错误[E0501]  013_non_exhaustive_match.ya:6:5
+   5 |     let c = Red
    6 |     match c {
      |     ^^^^^ match 没有覆盖所有情况，还少了：Blue
+   7 |         Red => print("红")
 
   提示：补上 Blue 分支，或在最后写一个 _ => ... 兜底。

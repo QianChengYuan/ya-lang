@@ -1,5 +1,9 @@
 错误[E0301]  002_string_plus_int.ya:6:23
+   5 |     let count = "三"
    6 |     let total = count + 1
+     |                 ^^^^^ 左边是 String
      |                       ^ String 和 Int 不能直接做 + 运算
+     |                         ^ 右边是 Int
+   7 |     print(total)
 
-  提示：芽语言不允许隐式转换：把其中一个先转成另一边的类型，例如整数转小数写 n.to_float()，小数转整数写 x.to_int()。
+  提示：文本只能用 + 拼接 String：想把数字拼进文本，请给数字加 .to_string()；想把文本转成数字计算，请确认内容是数字后用 .to_int()（安全解析可用 stdlib.text.to_int）。

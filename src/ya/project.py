@@ -371,9 +371,9 @@ def create_project(target: Path, name: str) -> list[Path]:
     test_ya = (
         "use stdlib.test\n"
         "\n"
-        "fn main() {\n"
+        "# 不写 main 时，所有 test_ 开头的无参函数会被逐个独立运行\n"
+        "fn test_addition() {\n"
         '    test.assert_eq_int(1 + 1, 2, "加法")\n'
-        '    print("项目测试通过")\n'
         "}\n"
     )
     for path, content in (

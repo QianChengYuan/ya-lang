@@ -61,6 +61,9 @@ LIST_METHODS: dict[str, tuple[list[str], str]] = {
     "len": ([], "Int"),
     "get": (["Int"], "$ELEM"),
     "push": (["$ELEM"], "Void"),
+    "set": (["Int", "$ELEM"], "Void"),
+    "remove_at": (["Int"], "$ELEM"),
+    "contains": (["$ELEM"], "Bool"),
 }
 
 _ARITH = {"+", "-", "*", "/", "%"}
@@ -100,6 +103,8 @@ class _Checker:
         self.fn_name: str = ""
         self.fn_decl: Any = None
         self.in_function: bool = False
+        self.errors: list[Diagnostic] = []
+        self.loop_depth = 0
 
     # ---- 工具 ----
 
@@ -143,6 +148,8 @@ class _Checker:
         return (base, tuple(self._type_key(a) for a in args))
 
     def same_type(self, a: str, b: str) -> bool:
+        if a == "Error" or b == "Error":
+            return True
         return self._type_key(a) == self._type_key(b)
 
     def adapt(self, ty: str, origin: Any) -> str:
@@ -171,11 +178,21 @@ class _Checker:
 
     def check_program(self, program: N.Program) -> None:
         for item in program.items:
-            if isinstance(item, N.TypeDecl):
-                self._check_type_decl(item)
+            if isinstance(item, N.TypeDecl) and not getattr(item, "has_error", False):
+                try:
+                    self._check_type_decl(item)
+                except CompileError as err:
+                    self.errors.extend(err.diagnostics)
+                    item.has_error = True
         for item in program.items:
-            if isinstance(item, N.FnDecl):
-                self._check_fn(item)
+            if isinstance(item, N.FnDecl) and not getattr(item, "has_error", False):
+                try:
+                    self._check_fn(item)
+                except CompileError as err:
+                    self.errors.extend(err.diagnostics)
+                    item.has_error = True
+        if self.errors:
+            raise CompileError(self.errors)
 
     def check_item(self, item: Any) -> str:
         """REPL 增量检查：检查单个顶层条目，返回它的类型（语句为 Void）。"""
@@ -220,6 +237,8 @@ class _Checker:
             self.ret = fn.ret
 
         body_ty = self._check_block(fn.body, value=fn.ret is not None, expected=fn.ret)
+        if getattr(fn.body, "has_error", False) or body_ty == "Error":
+            return
 
         if fn.ret is None:
             if body_ty not in ("Void", "Never"):
@@ -261,14 +280,25 @@ class _Checker:
 
     def _check_block(self, block: N.Block, value: bool = False,
                      expected: Optional[str] = None) -> str:
-        """检查代码块，返回块作为表达式的类型（最后一项的类型；空块为 Void）。"""
+        """检查代码块并收集互相独立的语句错误；有错误的块返回 Error 占位类型。"""
         last_ty = "Void"
         items = block.items
         for i, stmt in enumerate(items):
             is_last = i == len(items) - 1
-            last_ty = self._check_stmt(stmt, is_last=is_last, value=value,
-                                       expected=expected if is_last else None)
-        return last_ty
+            if getattr(stmt, "has_error", False):
+                block.has_error = True
+                continue
+            try:
+                last_ty = self._check_stmt(stmt, is_last=is_last, value=value,
+                                           expected=expected if is_last else None)
+            except CompileError as err:
+                self.errors.extend(err.diagnostics)
+                stmt.has_error = True
+                block.has_error = True
+                if isinstance(stmt, N.VarDecl) and stmt.sym is not None:
+                    stmt.sym.ty = "Error"
+                last_ty = "Error"
+        return "Error" if getattr(block, "has_error", False) else last_ty
 
     def _check_stmt(self, node: Any, is_last: bool, value: bool,
                     expected: Optional[str] = None) -> str:
@@ -281,9 +311,19 @@ class _Checker:
         if isinstance(node, N.ReturnStmt):
             self._check_return(node)
             return "Never"
+        if isinstance(node, (N.BreakStmt, N.ContinueStmt)):
+            if self.loop_depth <= 0:
+                what = "break" if isinstance(node, N.BreakStmt) else "continue"
+                self.fail("E0207", f"{what} 只能写在循环里", node.span,
+                          f"把 {what} 移进循环体；返回函数请用 return。")
+            return "Never"
         if isinstance(node, N.WhileStmt):
             self._check_cond(node.cond, "while")
-            self._check_block(node.body, value=False)
+            self.loop_depth += 1
+            try:
+                self._check_block(node.body, value=False)
+            finally:
+                self.loop_depth -= 1
             return "Void"
         if isinstance(node, N.ForRangeStmt):
             self._check_for(node)
@@ -324,6 +364,9 @@ class _Checker:
 
     def _check_assign(self, node: N.Assign) -> None:
         sym = node.target.sym
+        if sym is None or sym.ty is None:
+            self.type_of(node.value)
+            return
         vt = self.type_of(node.value, expected=sym.ty)
         if not self.same_type(vt, sym.ty):
             self.fail(
@@ -376,6 +419,8 @@ class _Checker:
 
     def _check_cond(self, node: Any, what: str) -> None:
         t = self.type_of(node)
+        if t == "Error":
+            return
         if t != "Bool":
             self.fail(
                 "E0303",
@@ -396,11 +441,18 @@ class _Checker:
             sym.ty = "Int"
         else:
             t = self.type_of(iterable)
+            if t == "Error":
+                sym.ty = "Error"
+                return
             if not is_list(t):
                 self.fail("E0301", f"for 只能遍历区间或列表，这里却是 {human(t)}", iterable.span,
                           "写成 for i in 1..=10 { ... } 或 for x in 列表 { ... } 的形式。")
             sym.ty = list_elem(t)
-        self._check_block(node.body, value=False)
+        self.loop_depth += 1
+        try:
+            self._check_block(node.body, value=False)
+        finally:
+            self.loop_depth -= 1
         node.ty = "Void"
 
     # ---- 表达式 ----
@@ -421,12 +473,16 @@ class _Checker:
                                   part[2], "插值里要写一个能算出结果的表达式，例如 {n} 或 {a + b}。")
             return "String"
         if isinstance(node, N.VarRef):
+            if node.sym is None:
+                return "Error"
             if node.sym.kind == "ctor":
                 return (Session.qualify(self.module, node.sym.owner)
-                        if node.sym.owner is not None else node.sym.ty)
-            return node.sym.ty
+                        if node.sym.owner is not None else (node.sym.ty or "Error"))
+            return node.sym.ty or "Error"
         if isinstance(node, N.Unary):
             return self._check_unary(node)
+        if isinstance(node, N.TryExpr):
+            return self._check_try(node)
         if isinstance(node, N.Binary):
             return self._check_binary(node)
         if isinstance(node, N.RangeExpr):
@@ -448,12 +504,51 @@ class _Checker:
             return self._check_match(node, expected, need_value)
         if isinstance(node, N.RecordLit):
             return self._check_record_lit(node)
+        if isinstance(node, N.RecordUpdate):
+            return self._check_record_update(node)
         if isinstance(node, N.FieldAccess):
             return self._check_field_access(node)
         raise AssertionError(f"未处理的表达式节点：{type(node).__name__}")
 
+    def _check_try(self, node: N.TryExpr) -> str:
+        rb, ra = split_generic(self.ret) if self.in_function and self.ret else ("", [])
+        if rb not in ("Result", "Option"):
+            self.fail(
+                "E0301",
+                "后缀 ? 只能写在返回 Result<T, E> 或 Option<T> 的函数里",
+                node.span,
+                "把当前函数返回类型改成 Result<T, E>（Result 的 T 与成功值一致）或 Option<T>，或者改用 match 处理这个值。",
+            )
+        ot = self.type_of(node.operand, expected=self.ret)
+        if ot == "Error":
+            return "Error"
+        ob, oa = split_generic(ot)
+        if ob != rb:
+            self.fail(
+                "E0301",
+                f"函数的返回类型是 {human(self.ret)}，但 ? 后面是 {human(ot)}，两者不匹配",
+                node.operand.span,
+                f"? 会把 Err/None 原样提前返回；请让 ? 前后的 Result/Option 外层类型一致，或改成 match。",
+            )
+        if ob == "Result" and len(oa) == 2 and len(ra) == 2:
+            if not self.same_type(oa[1], ra[1]):
+                self.fail(
+                    "E0301",
+                    f"? 失败分支的错误类型是 {human(oa[1])}，函数返回的 Err 类型却是 {human(ra[1])}",
+                    node.operand.span,
+                    f"把两个 Result 的第二个类型参数统一成 {ra[1]}（例如都用 String），或用 match 转换错误类型。",
+                )
+            return oa[0]
+        if ob == "Option" and len(oa) == 1:
+            return oa[0]
+        self.fail("E0301", f"? 只支持 Option<T> 和 Result<T, E>，这里却是 {human(ot)}",
+                  node.operand.span, "先确认 ? 前面的表达式返回 Option 或 Result。")
+        return "Error"
+
     def _check_unary(self, node: N.Unary) -> str:
         t = self.type_of(node.operand)
+        if t == "Error":
+            return "Error"
         if node.op == "-":
             if t in ("Int", "Float"):
                 return t
@@ -470,6 +565,8 @@ class _Checker:
         op = node.op
         lt = self.type_of(node.left)
         rt = self.type_of(node.right)
+        if lt == "Error" or rt == "Error":
+            return "Error"
 
         if op in ("and", "or"):
             for side, t in ((node.left, lt), (node.right, rt)):
@@ -499,13 +596,30 @@ class _Checker:
         raise AssertionError(op)
 
     def _check_arith(self, node: N.Binary, op: str, lt: str, rt: str) -> str:
+        if lt == "Error" or rt == "Error":
+            return "Error"
         if not self.same_type(lt, rt):
+            related = (
+                Related(node.left.span, f"左边是 {human(lt)}"),
+                Related(node.right.span, f"右边是 {human(rt)}"),
+            )
+            if {lt, rt} == {"Int", "Float"}:
+                hint = ("整数和小数混算时，给整数一边加 .to_float()（例如 n.to_float()），"
+                        "或把小数改成整数运算（例如 x.to_int()）。")
+            elif lt == "String" or rt == "String":
+                if op == "+":
+                    hint = ("文本只能用 + 拼接 String：想把数字拼进文本，请给数字加 .to_string()；"
+                            "想把文本转成数字计算，请确认内容是数字后用 .to_int()（安全解析可用 stdlib.text.to_int）。")
+                else:
+                    hint = "文本不支持这种算术运算；若文本里存的是数字，先确认格式并用 .to_int() 或 .to_float() 转换。"
+            else:
+                hint = f"芽语言不做隐式转换：请把两边的值改成同一类型，或检查是否用错了运算符 {op}。"
             self.fail(
                 "E0301",
                 f"{human(lt)} 和 {human(rt)} 不能直接做 {op} 运算",
                 node.span,
-                "芽语言不允许隐式转换：把其中一个先转成另一边的类型，"
-                "例如整数转小数写 n.to_float()，小数转整数写 x.to_int()。",
+                hint,
+                related,
             )
         if lt == "Int":
             return "Int"
@@ -588,18 +702,22 @@ class _Checker:
 
     def _check_match(self, node: N.MatchExpr, expected: Optional[str], need_value: bool) -> str:
         st = self.type_of(node.scrutinee)
+        if st == "Error":
+            return "Error"
         variants = self.enum_variants(st, node.scrutinee.span)
-        if variants is None:
-            self.fail("E0503", f"match 目前只支持枚举、Option 和 Result，这里却是 {human(st)}",
+        value_match = st in ("Int", "Float", "String", "Bool")
+        if variants is None and not value_match:
+            self.fail("E0503", f"match 目前只支持枚举、Option、Result、Int、Float、String、Bool，这里却是 {human(st)}",
                       node.scrutinee.span,
-                      "用 type 声明一个枚举，或让表达式返回 Option<T> / Result<T, E> 再 match。")
+                      "对枚举/Option/Result 写构造器分支，或对 String、Int、Float、Bool 写字面量分支并补 _ 兜底。")
         covered: set[str] = set()
+        covered_literals: set[tuple[str, Any]] = set()
         wildcard = False
         branch_expected = expected
         result = "Never"
         for i, arm in enumerate(node.arms):
             is_last = i == len(node.arms) - 1
-            if arm.pattern_name == "_":
+            if arm.pattern_name == "_" and arm.pattern_kind != "literal":
                 if not is_last:
                     self.fail("E0502", "match 的 _ 通配分支必须放在最后", arm.pattern_span,
                               "把 _ => ... 挪到所有分支的末尾，后面的分支永远不会被执行。")
@@ -607,7 +725,23 @@ class _Checker:
                     self.fail("E0502", "_ 通配分支不能绑定字段", arm.pattern_span,
                               "写 _ => ...；要取出字段就写具体的构造器名。")
                 wildcard = True
+            elif arm.pattern_kind == "literal":
+                if variants is not None:
+                    self.fail("E0312", f"不能用字面量「{arm.pattern_name}」匹配枚举类型 {human(st)}",
+                              arm.pattern_span, "枚举请写具体的分支名，例如 Circle(r) => ... 或 _ => ...。")
+                lit_ty = _literal_type(arm.literal)
+                if not self.same_type(lit_ty, st):
+                    self.fail("E0312", f"字面量模式是 {human(lit_ty)}，而被匹配的是 {human(st)}",
+                              arm.pattern_span, f"把模式改成 {human(st)} 字面量，或改成对应的变量类型。")
+                key = (lit_ty, arm.literal)
+                if key in covered_literals:
+                    self.fail("E0502", f"字面量分支「{arm.pattern_name}」重复了，后面的永远走不到",
+                              arm.pattern_span, "每个字面量只写一次；其余情况用 _ 分支兜底。")
+                covered_literals.add(key)
             else:
+                if variants is None:
+                    self.fail("E0312", f"{human(st)} 值不能用构造器模式「{arm.pattern_name}」匹配",
+                              arm.pattern_span, f"写 {st} 对应的字面量模式（如 1 => ...、\"文本\" => ...），或写 _ => ...。")
                 if arm.pattern_name not in variants:
                     names = "、".join(sorted(variants))
                     self.fail("E0312", f"模式「{arm.pattern_name}」不属于被匹配的枚举类型 {human(st)}",
@@ -633,10 +767,20 @@ class _Checker:
             if branch_expected is None and body_ty not in ("Void", "Never"):
                 branch_expected = body_ty
             result = self._merge_branches(result, body_ty, arm.span, "match")
-        if not wildcard and len(covered) < len(variants):
+        if variants is not None and not wildcard and len(covered) < len(variants):
             missing = "、".join(sorted(set(variants) - covered))
             self.fail("E0501", f"match 没有覆盖所有情况，还少了：{missing}", node.span,
                       f"补上 {missing} 分支，或在最后写一个 _ => ... 兜底。")
+        if value_match and not wildcard:
+            if st == "Bool":
+                missing_bools = [name for name, v in (("true", True), ("false", False))
+                                 if ("Bool", v) not in covered_literals]
+                if missing_bools:
+                    self.fail("E0501", f"Bool 的 match 还少了：{', '.join(missing_bools)}", node.span,
+                              f"补上 {', '.join(missing_bools)} 分支，或在最后写一个 _ => ... 兜底。")
+            else:
+                self.fail("E0501", f"匹配 {st} 时，列出部分字面量还不能覆盖所有可能的值", node.span,
+                          "在 match 最后补一个 _ => 默认值 分支，处理所有未列出的值。")
         if result == "Never" and expected is not None:
             return expected
         return result
@@ -647,6 +791,10 @@ class _Checker:
 
     def _check_invocation(self, sym, name: str, name_span: Span,
                           args: list[N.Node], span: Span) -> str:
+        if sym is None or sym.ty is None:
+            for arg in args:
+                self.type_of(arg)
+            return "Error"
         n_args = len(args)
         if sym.arity is not None and n_args != sym.arity:
             if sym.kind == "builtin":
@@ -707,12 +855,14 @@ class _Checker:
             return self._check_invocation(node.sym, node.name, node.name_span,
                                           node.args, node.span)
         recv = self.type_of(node.receiver)
+        if recv == "Error":
+            return "Error"
         if is_list(recv):
             elem = list_elem(recv)
             info = LIST_METHODS.get(node.name)
             if info is None:
                 self.fail("E0308", f"{human(recv)} 上没有名叫 {node.name} 的方法", node.name_span,
-                          "列表可用的方法有：len、get、push。")
+                          "列表可用的方法有：" + "、".join(sorted(LIST_METHODS)) + "。")
             want_args, ret = info
             if len(node.args) != len(want_args):
                 self.fail("E0302", f"方法 {node.name} 需要 {len(want_args)} 个参数，这里给了 {len(node.args)} 个",
@@ -772,8 +922,37 @@ class _Checker:
                           value.span, f"把值改成 {want}。")
         return Session.qualify(self.module, ti)
 
+    def _check_record_update(self, node: N.RecordUpdate) -> str:
+        recv_ty = self.type_of(node.base)
+        if recv_ty == "Error":
+            return "Error"
+        base, _ = split_generic(recv_ty)
+        ti = Session.lookup_type(self.module, base) if self.module is not None else None
+        if ti is None or ti.kind != "record":
+            self.fail("E0301", f"with 记录更新只能用在记录类型上，这里却是 {human(recv_ty)}",
+                      node.base.span, "先用 type 名字 = { 字段: 类型, ... } 声明记录类型。")
+        fields = self.record_fields(ti)
+        seen: set[str] = set()
+        for fname, fspan, value in node.fields:
+            if fname not in fields:
+                self.fail("E0311", f"类型 {ti.name} 上没有名叫「{fname}」的字段", fspan,
+                          f"可更新的字段有：{'、'.join(sorted(fields))}。")
+            if fname in seen:
+                self.fail("E0402", f"with 更新里字段「{fname}」重复写了", fspan,
+                          "每个要更新的字段只写一次。")
+            seen.add(fname)
+            want = fields[fname]
+            t = self.type_of(value, expected=want)
+            if not self.same_type(t, want):
+                self.fail("E0301", f"更新字段「{fname}」需要 {human(want)}，这里给的却是 {human(t)}",
+                          value.span, f"把新值改成 {want} 类型。")
+        node.ty = recv_ty
+        return recv_ty
+
     def _check_field_access(self, node: N.FieldAccess) -> str:
         recv = self.type_of(node.receiver)
+        if recv == "Error":
+            return "Error"
         base, _ = split_generic(recv)
         ti = Session.lookup_type(self.module, base) if self.module is not None else None
         if ti is None or ti.kind != "record":
@@ -810,6 +989,10 @@ class _Checker:
         return self._check_if(branch, need_value, expected)
 
     def _merge_branches(self, a: str, b: str, span: Span, what: str) -> str:
+        if a == "Error":
+            return b
+        if b == "Error":
+            return a
         if a == "Never":
             return b
         if b == "Never":
@@ -822,6 +1005,16 @@ class _Checker:
                 "让所有分支都算出同一种类型的值，例如两边都是整数或两边都是文本。",
             )
         return a
+
+
+def _literal_type(value: Any) -> str:
+    if isinstance(value, bool):
+        return "Bool"
+    if isinstance(value, int):
+        return "Int"
+    if isinstance(value, float):
+        return "Float"
+    return "String"
 
 
 def new_checker(module: Any = None) -> _Checker:

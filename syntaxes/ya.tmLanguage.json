@@ -72,7 +72,7 @@
       "patterns": [
         {
           "name": "keyword.control.ya",
-          "match": "\\b(fn|let|var|if|else|match|for|in|while|return|type|use|pub|and|or|not|true|false)\\b"
+          "match": "\\b(fn|let|var|if|else|match|for|in|while|return|break|continue|type|use|pub|and|or|not|true|false)\\b"
         }
       ]
     },
@@ -112,7 +112,7 @@
       "patterns": [
         {
           "name": "keyword.operator.ya",
-          "match": "->|=>|\\.\\.=|\\.\\.|==|!=|<=|>=|[+\\-*/%=<>|]"
+          "match": "->|=>|\\.\\.=|\\.\\.|==|!=|<=|>=|[+\\-*/%=<>|?]"
         }
       ]
     },

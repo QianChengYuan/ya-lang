@@ -90,6 +90,7 @@ ERROR_CODES: dict[str, str] = {
     "E0204": "关键字不能用作名字",
     "E0205": "这项语法在当前版本尚未支持（计划在后续版本推出）",
     "E0206": "return 只能写在函数里",
+    "E0207": "break/continue 只能写在循环里",
     # E03xx 类型
     "E0301": "类型不匹配",
     "E0302": "函数调用的参数不对",
@@ -110,7 +111,7 @@ ERROR_CODES: dict[str, str] = {
     # E05xx 穷尽性
     "E0501": "match 没有覆盖所有情况",
     "E0502": "match 分支重复或不可达",
-    "E0503": "match 目前只支持枚举、Option、Result",
+    "E0503": "match 只支持枚举、Option、Result、Int、Float、String、Bool",
     # E06xx 模块
     "E0601": "找不到要导入的模块",
     "E0602": "名字在模块里没有公开",
@@ -168,16 +169,37 @@ def render(diag: Diagnostic, path: str, source: str) -> str:
     gutter = max(2, max(len(str(sp.line)) for sp, _, _, _ in entries))
     out = [f"错误[{diag.code}]  {path}:{diag.span.line}:{diag.span.column}"]
 
+    # 按源码文件分组：主位置所在文件在前，关联位置保持出现顺序；每组自动带前后一行上下文。
+    groups: list[tuple[str, str, list[tuple[Span, str]]]] = []
     for span, label, e_path, e_source in entries:
+        found = next((g for g in groups if g[0] == e_path and g[1] == e_source), None)
+        if found is None:
+            found = (e_path, e_source, [])
+            groups.append(found)
+        found[2].append((span, label))
+
+    for g_idx, (e_path, e_source, group_entries) in enumerate(groups):
+        if g_idx > 0 and e_path != path:
+            out.append(f"  ── {e_path}")
         e_lines = e_source.splitlines()
-        text = e_lines[span.line - 1] if 1 <= span.line <= len(e_lines) else ""
-        if e_path != path and e_path:
-            out.append(f"  ── {e_path}:{span.line}:{span.column}")
-        out.append(f"  {str(span.line).rjust(gutter)} | {text}")
-        pad = display_width(text[: span.column - 1]) if text else 0
-        fragment = text[span.column - 1 : span.column - 1 + max(1, span.length)]
-        width = max(1, display_width(fragment))
-        out.append(f"  {' ' * gutter} | {' ' * pad}{'^' * width} {label}")
+        by_line: dict[int, list[tuple[Span, str]]] = {}
+        visible: set[int] = set()
+        for span, label in group_entries:
+            by_line.setdefault(span.line, []).append((span, label))
+            visible.update(n for n in (span.line - 1, span.line, span.line + 1)
+                           if 1 <= n <= max(1, len(e_lines)))
+        prev_line = 0
+        for line_no in sorted(visible):
+            if prev_line and line_no > prev_line + 1:
+                out.append(f"  {' ' * gutter} | ⋮")
+            prev_line = line_no
+            text = e_lines[line_no - 1] if 1 <= line_no <= len(e_lines) else ""
+            out.append(f"  {str(line_no).rjust(gutter)} | {text}".rstrip())
+            for span, label in sorted(by_line.get(line_no, []), key=lambda e: e[0].column):
+                pad = display_width(text[: max(0, span.column - 1)])
+                fragment = text[max(0, span.column - 1) : max(0, span.column - 1) + max(1, span.length)]
+                width = max(1, display_width(fragment))
+                out.append(f"  {' ' * gutter} | {' ' * pad}{'^' * width} {label}")
 
     if diag.hint:
         out.append("")

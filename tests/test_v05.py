@@ -300,6 +300,8 @@ fn main() {
             self.assertNotIn("<script src=", html)
             self.assertEqual(html.count("</script>"), 1)
             self.assertIn("page", html)
+            self.assertIn("<title>page · 芽语言交互页</title>", html)
+            self.assertIn("不是按钮/表单界面", html)
 
     def test_build_errors(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

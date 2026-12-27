@@ -35,10 +35,10 @@ fn word_at(words: List<Word>, index: Int) -> Option<Word> {
 
 # 加一个新单词；重名时返回 Err 说明原因
 fn add_word(words: List<Word>, name: String, meaning: String) -> Result<List<Word>, String> {
-    if name == ""{
+    if name == "" {
         Err("单词不能为空")
     } else {
-        if meaning == ""{
+        if meaning == "" {
             Err("释义不能为空")
         } else {
             match find_word(words, name) {
@@ -71,19 +71,14 @@ fn remove_word(words: List<Word>, name: String) -> Result<List<Word>, String> {
     }
 }
 
-# 更新某个单词的复习次数：记录不可变，因此造一条新记录替换原位置
+# 更新某个单词的复习次数：with 复制出新记录，set 替换列表对应位置
 fn update_review(words: List<Word>, index: Int, times: Int) -> List<Word> {
-    var result: List<Word> = []
     for i in 0..words.len() {
-        let old = words.get(i)
         if i == index {
-            let fresh = Word(word: old.word, meaning: old.meaning, review: times)
-            result.push(fresh)
-        } else {
-            result.push(old)
+            words.set(i, words.get(i) with { review: times })
         }
     }
-    result
+    words
 }
 
 # 统计：一共多少个单词、多少个字已经练过
@@ -208,32 +203,17 @@ fn main() {
     print("欢迎使用芽语言单词本！先加几个单词，再来背吧。")
     while true {
         menu()
-        let choice = input()
-        if choice == "1"{
-            words = practice(words)
-        } else {
-            if choice == "2"{
-                show_one(words)
-            } else {
-                if choice == "3"{
-                    words = add_flow(words)
-                } else {
-                    if choice == "4"{
-                        words = remove_flow(words)
-                    } else {
-                        if choice == "5"{
-                            show_stats(words)
-                        } else {
-                            if choice == "0"{
-                                print("再见，下次继续发芽！")
-                                return
-                            } else {
-                                print("没有这个选项，请输入 0 到 5 的数字。")
-                            }
-                        }
-                    }
-                }
+        match input() {
+            "1" => { words = practice(words) }
+            "2" => show_one(words)
+            "3" => { words = add_flow(words) }
+            "4" => { words = remove_flow(words) }
+            "5" => show_stats(words)
+            "0" => {
+                print("再见，下次继续发芽！")
+                return
             }
+            _ => print("没有这个选项，请输入 0 到 5 的数字。")
         }
     }
 }

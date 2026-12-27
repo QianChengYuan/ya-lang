@@ -26,7 +26,7 @@ fn test_text() {
     test.assert_false(text.is_digits("12a"), "text.is_digits 假")
 
     match text.to_int("  -42  ") {
-        Ok(n) => test.assert_eq_int(n, -42, "text.to_int")
+        Ok(n) => test.assert_eq_int(n,-42, "text.to_int")
         Err(reason) => test.fail("text.to_int 不该失败：{reason}")
     }
     match text.to_int("12a") {
@@ -46,7 +46,7 @@ fn test_math() {
     test.assert_eq_int(math.abs(-7), 7, "math.abs")
     test.assert_eq_int(math.min_int(3, 9), 3, "math.min_int")
     test.assert_eq_int(math.max_int(3, 9), 9, "math.max_int")
-    test.assert_eq_int(math.floor(-2.3), -3, "math.floor 负")
+    test.assert_eq_int(math.floor(-2.3),-3, "math.floor 负")
     test.assert_eq_int(math.ceil(2.3), 3, "math.ceil 正")
     test.assert_eq_string(math.pow(2.0, 10).to_string(), "1024.0", "math.pow")
     match math.sqrt(9.0) {

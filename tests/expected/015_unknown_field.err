@@ -1,5 +1,7 @@
 错误[E0311]  015_unknown_field.ya:6:13
+   5 |     let p = Person(name: "小芽", age: 3)
    6 |     print(p.city)
      |             ^^^^ 类型 Person 上没有名叫「city」的字段
+   7 | }
 
   提示：可用的字段有：age、name。

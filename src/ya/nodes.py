@@ -56,6 +56,13 @@ class Unary(Node):
 
 
 @dataclass
+class TryExpr(Node):
+    """后缀 ?：Result/Option 成功取值，失败从当前函数提前返回。"""
+
+    operand: Node
+
+
+@dataclass
 class Binary(Node):
     op: str
     left: Node
@@ -113,6 +120,8 @@ class MatchArm(Node):
     pattern_span: Span
     bindings: list["Param"]  # 复用 Param 结构：只有名字与位置，类型由检查阶段填
     body: Any  # 表达式节点或 Block
+    pattern_kind: str = "ctor"  # "ctor" | "literal"
+    literal: Any = None         # Int / Float / String / Bool 字面量值
 
 
 @dataclass
@@ -130,6 +139,14 @@ class RecordLit(Node):
     fields: list[tuple[str, Span, Node]]
     sym: Any = field(default=None, init=False)
     type_info: Any = field(default=None, init=False)
+
+
+@dataclass
+class RecordUpdate(Node):
+    """record with { field: value, ... }：复制一条记录并替换指定字段。"""
+
+    base: Node
+    fields: list[tuple[str, Span, Node]]
 
 
 @dataclass
@@ -175,6 +192,16 @@ class Assign(Node):
 @dataclass
 class ReturnStmt(Node):
     value: Optional[Node]
+
+
+@dataclass
+class BreakStmt(Node):
+    pass
+
+
+@dataclass
+class ContinueStmt(Node):
+    pass
 
 
 @dataclass

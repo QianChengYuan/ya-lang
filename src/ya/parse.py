@@ -299,6 +299,10 @@ class _Parser:
             if self.at("}") or self.at("EOF"):
                 return N.ReturnStmt(_sp(t), None)
             return N.ReturnStmt(_sp(t), self.parse_expr())
+        if self.at_kw("break") or self.at_kw("continue"):
+            self.advance()
+            self._optional_semicolon()
+            return N.BreakStmt(_sp(t)) if t.text == "break" else N.ContinueStmt(_sp(t))
         if self.at_kw("while"):
             self.advance()
             cond = self.parse_expr()
@@ -394,6 +398,10 @@ class _Parser:
         return node
 
     def parse_comparison(self) -> N.Node:
+        """比较运算层级处理 not：not 的优先级低于比较、高于 and/or。"""
+        if self.at_kw("not"):
+            op = self.advance()
+            return N.Unary(_sp(op), "not", self.parse_comparison())
         node = self.parse_additive()
         while self.cur().kind in _COMPARE:
             op = self.advance()
@@ -421,14 +429,37 @@ class _Parser:
         if self.at("-"):
             op = self.advance()
             return N.Unary(_sp(op), "-", self.parse_unary())
-        if self.at_kw("not"):
-            op = self.advance()
-            return N.Unary(_sp(op), "not", self.parse_unary())
         return self.parse_postfix()
 
     def parse_postfix(self) -> N.Node:
         node = self.parse_primary()
-        while self.at("."):
+        while (self.at(".") or self.at("?")
+               or (self.cur().kind == "IDENT" and self.cur().text == "with"
+                   and self.toks[self.i + 1].kind == "{")):
+            if self.at("?"):
+                q = self.advance()
+                node = N.TryExpr(_sp(q), node)
+                continue
+            if self.cur().kind == "IDENT" and self.cur().text == "with":
+                w = self.advance()
+                self.expect("{", "左花括号 {", "记录更新写成 记录 with { 字段: 新值, ... }。")
+                updates: list[tuple[str, Span, N.Node]] = []
+                if not self.at("}"):
+                    while True:
+                        fname = self._expect_name("字段名")
+                        self.expect(":", "冒号 :", "更新字段写成 字段名: 新值。")
+                        value = self.parse_expr()
+                        updates.append((fname.text, _sp(fname), value))
+                        if self.at(","):
+                            self.advance()
+                            if self.at("}"):
+                                break
+                            continue
+                        break
+                close = self.expect("}", "右花括号 }", "记录更新的字段写完后要补上 }。")
+                _ = (w, close)
+                node = N.RecordUpdate(_sp(w), node, updates)
+                continue
             dot = self.advance()
             name = self.cur()
             if name.kind != "IDENT":
@@ -567,11 +598,44 @@ class _Parser:
     def parse_arm(self) -> N.MatchArm:
         t = self.cur()
         bindings: list[N.Param] = []
-        if t.kind == "IDENT" and t.text == "_":
+        literal_value: Any = None
+        pattern_kind = "ctor"
+        pattern_text = t.text
+        pattern_span = _sp(t)
+
+        is_negative_num = (t.kind == "-" and self.toks[self.i + 1].kind in ("INT", "FLOAT"))
+        if t.kind in ("INT", "FLOAT", "STRING") or is_negative_num or (
+            t.kind == "KEYWORD" and t.text in ("true", "false")
+        ):
+            pattern_kind = "literal"
+            first = self.advance()
+            if is_negative_num:
+                num = self.advance()
+                literal_value = -num.value
+                pattern_text = first.text + num.text
+                last = num
+            else:
+                if t.kind == "INT" or t.kind == "FLOAT":
+                    literal_value = t.value
+                elif t.kind == "STRING":
+                    sl = self._string_lit(t)
+                    if any(part[0] != "text" for part in sl.parts):
+                        self.error_at(t, "E0201", "match 的文本字面量模式里不能写 {…} 插值",
+                                      "改成固定的文本字面量，或先把变量算出来放进分支体。")
+                    literal_value = "".join(part[1] for part in sl.parts)
+                else:
+                    literal_value = t.text == "true"
+                pattern_text = first.text
+                last = first
+            pattern_span = Span(first.line, first.column,
+                                last.column + last.length - first.column)
+            pname = first
+        elif t.kind == "IDENT" and t.text == "_":
             pname = self.advance()
         elif (t.kind == "IDENT"
               or (t.kind == "KEYWORD" and t.text in _CONSTRUCTORS)):
             pname = self.advance()
+            pattern_text = pname.text
             if self.at("("):
                 self.advance()
                 if not self.at(")"):
@@ -584,8 +648,8 @@ class _Parser:
                         break
                 self.expect(")", "右括号 )", "模式里的绑定名写完后要补上 )。")
         else:
-            self.error_at(t, "E0201", f"这里应该写一个模式（构造器名或 _），却遇到了{self._describe(t)}",
-                          "例如 Some(v) => ...、None => ... 或 _ => ...。")
+            self.error_at(t, "E0201", f"这里应该写一个模式（构造器名、字面量或 _），却遇到了{self._describe(t)}",
+                          "例如 Some(v) => ...、\"文本\" => ...、1 => ... 或 _ => ...。")
             raise AssertionError("unreachable")
         self.expect("=>", "箭头 =>", "模式后面要写 =>，再接分支的结果。")
         if self.at("{"):
@@ -593,7 +657,8 @@ class _Parser:
         else:
             body = self.parse_expr()
         self._optional_semicolon()
-        return N.MatchArm(_sp(pname), pname.text, _sp(pname), bindings, body)
+        return N.MatchArm(pattern_span, pattern_text, pattern_span, bindings, body,
+                          pattern_kind=pattern_kind, literal=literal_value)
 
     def _string_lit(self, tok: Token) -> N.StringLit:
         parts: list[tuple] = []

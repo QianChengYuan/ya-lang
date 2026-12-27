@@ -1,19 +1,20 @@
-# stdlib/map.ya —— 字符串键到整数的映射
-# 说明：内建泛型 Map<K, V> 计划在 v1.0 之后；这里用记录 + 列表实现
-# 一个可直接使用的 IntMap，接口与未来的 Map 保持一致风格。
+# stdlib/map.ya —— 字符串键到整数值的轻量映射（StrIntMap）
+# 命名说明：原名 IntMap 容易被误解为「键是 Int」，现统一为 StrIntMap（String → Int）。
+# 实现说明：基于不可变拷贝语义的记录 + 有序条目列表，插入/删除返回新映射、不改原映射；
+# 查找与更新为线性扫描，适合几十到几千条的小型配置/词表；通用内建 Map<K, V> 仍留待后续。
 
 pub type Entry = { key: String, value: Int }
-pub type IntMap = { entries: List<Entry> }
+pub type StrIntMap = { entries: List<Entry> }
 
-pub fn new() -> IntMap {
-    IntMap(entries: [])
+pub fn new() -> StrIntMap {
+    StrIntMap(entries: [])
 }
 
-pub fn len(m: IntMap) -> Int {
+pub fn len(m: StrIntMap) -> Int {
     m.entries.len()
 }
 
-pub fn get(m: IntMap, key: String) -> Option<Int> {
+pub fn get(m: StrIntMap, key: String) -> Option<Int> {
     for e in m.entries {
         if e.key == key {
             return Some(e.value)
@@ -22,7 +23,7 @@ pub fn get(m: IntMap, key: String) -> Option<Int> {
     None
 }
 
-pub fn contains(m: IntMap, key: String) -> Bool {
+pub fn contains(m: StrIntMap, key: String) -> Bool {
     match get(m, key) {
         Some(_) => true
         None => false
@@ -30,7 +31,7 @@ pub fn contains(m: IntMap, key: String) -> Bool {
 }
 
 # 插入或覆盖；返回新映射，不修改传入的映射
-pub fn insert(m: IntMap, key: String, value: Int) -> IntMap {
+pub fn insert(m: StrIntMap, key: String, value: Int) -> StrIntMap {
     var out: List<Entry> = []
     var found = false
     for e in m.entries {
@@ -44,20 +45,20 @@ pub fn insert(m: IntMap, key: String, value: Int) -> IntMap {
     if not found {
         out.push(Entry(key: key, value: value))
     }
-    IntMap(entries: out)
+    StrIntMap(entries: out)
 }
 
-pub fn remove(m: IntMap, key: String) -> IntMap {
+pub fn remove(m: StrIntMap, key: String) -> StrIntMap {
     var out: List<Entry> = []
     for e in m.entries {
         if e.key != key {
             out.push(e)
         }
     }
-    IntMap(entries: out)
+    StrIntMap(entries: out)
 }
 
-pub fn keys(m: IntMap) -> List<String> {
+pub fn keys(m: StrIntMap) -> List<String> {
     var out: List<String> = []
     for e in m.entries {
         out.push(e.key)
@@ -65,7 +66,7 @@ pub fn keys(m: IntMap) -> List<String> {
     out
 }
 
-pub fn values(m: IntMap) -> List<Int> {
+pub fn values(m: StrIntMap) -> List<Int> {
     var out: List<Int> = []
     for e in m.entries {
         out.push(e.value)

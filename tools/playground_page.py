@@ -8,6 +8,7 @@ src/ya/playground.py，与本地 `ya run` 行为一致。
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 # 固定 Pyodide 版本，保证可复现（文件已核实存在于 jsDelivr npm 包中）
@@ -33,7 +34,8 @@ fn main() {
 '''
 
 
-def build_payload(root: Path) -> dict:
+def build_payload(root: Path, pyodide_base: str | None = None,
+                  local_pyodide: bool = False) -> dict:
     py_files: dict[str, str] = {}
     for p in sorted((root / "src" / "ya").glob("*.py")):
         py_files[f"src/ya/{p.name}"] = p.read_text(encoding="utf-8")
@@ -56,13 +58,36 @@ def build_payload(root: Path) -> dict:
         "pyFiles": py_files,
         "stdlibFiles": stdlib_files,
         "examples": examples,
-        "pyodideScript": f"{PYODIDE_BASE}/pyodide.js",
-        "pyodideIndex": f"{PYODIDE_BASE}/",
+        "pyodideScript": ("pyodide/pyodide.js" if local_pyodide
+                          else f"{(pyodide_base or PYODIDE_BASE).rstrip('/')}/pyodide.js"),
+        "pyodideIndex": ("pyodide/" if local_pyodide
+                         else f"{(pyodide_base or PYODIDE_BASE).rstrip('/')}/"),
     }
 
 
-def render_playground_body(root: Path) -> str:
-    data_json = json.dumps(build_payload(root), ensure_ascii=False).replace("</", "<\\/")
+def copy_pyodide_package(source_dir: Path, target_dir: Path) -> list[Path]:
+    """把官方 npm 包解压后的目录（含 pyodide.js）完整复制到站点 pyodide/ 下供同源离线加载。"""
+    source_dir = Path(source_dir).resolve()
+    if not source_dir.is_dir() or not (source_dir / "pyodide.js").is_file():
+        raise ValueError(
+            f"{source_dir} 不是有效的 Pyodide 解压目录（需要包含 pyodide.js，"
+            "请先 npm pack pyodide 并解压得到 package/ 目录）"
+        )
+    copied: list[Path] = []
+    for src in sorted(source_dir.rglob("*")):
+        if not src.is_file():
+            continue
+        dst = target_dir / src.relative_to(source_dir)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+        copied.append(dst)
+    return copied
+
+
+def render_playground_body(root: Path, pyodide_base: str | None = None,
+                           local_pyodide: bool = False) -> str:
+    data_json = json.dumps(build_payload(root, pyodide_base, local_pyodide),
+                           ensure_ascii=False).replace("</", "<\\/")
     boot_json = json.dumps(_BOOTSTRAP_PY, ensure_ascii=False).replace("</", "<\\/")
     return (
         _TEMPLATE
@@ -447,9 +472,13 @@ __YA_STDLIB_FILES__ = _json.loads(__YA_STDLIB_JSON)
       envPromise = (async () => {
         termState.textContent = "加载环境中";
         setStatus("正在下载 Python 运行环境（仅首次较慢）…");
-        await loadScriptOnce(DATA.pyodideScript);
+        const qpBase = new URLSearchParams(window.location.search).get("pyodide_base");
+        const baseOverride = qpBase ? qpBase.replace(/\/+$/, "") + "/" : null;
+        const scriptUrl = baseOverride ? baseOverride + "pyodide.js" : DATA.pyodideScript;
+        const indexUrl = baseOverride ? baseOverride : DATA.pyodideIndex;
+        await loadScriptOnce(scriptUrl);
         setStatus("正在启动 WebAssembly Python…");
-        pyodide = await window.loadPyodide({ indexURL: DATA.pyodideIndex });
+        pyodide = await window.loadPyodide({ indexURL: indexUrl });
         setStatus("正在装载芽语言编译器与六个标准库模块…");
         await bootstrapPython(pyodide);
         termState.textContent = "环境就绪";
@@ -457,7 +486,8 @@ __YA_STDLIB_FILES__ = _json.loads(__YA_STDLIB_JSON)
       })().catch((err) => {
         envPromise = null;
         termState.textContent = "加载失败";
-        setStatus("环境加载失败：" + (err && err.message ? err.message : String(err)), true);
+        setStatus("环境加载失败：" + (err && err.message ? err.message : String(err))
+          + "（如访问默认 CDN 较慢，可让站点维护者配置 Pyodide 镜像，或在网址后加 ?pyodide_base=镜像根目录/ ）", true);
         throw err;
       });
     }

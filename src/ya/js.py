@@ -41,6 +41,8 @@ class __YaFault extends Error {
 class __Return {
   constructor(value) { this.__yaReturn = true; this.value = value; }
 }
+class __Break {}
+class __Continue {}
 
 function __width(s) {
   let w = 0;
@@ -64,20 +66,28 @@ function __width(s) {
 
 function __renderFault(d) {
   const src = __SOURCES[d.p] || "";
-  const lines = src.split(/\r?\n/);
+  const lines = src.length ? src.replace(/\r?\n$/, "").split(/\r?\n/) : [];
   const lineNo = d.l || 1;
   const col = d.c || 1;
   const len = Math.max(1, d.n || 1);
-  const text = (lineNo >= 1 && lineNo <= lines.length) ? lines[lineNo - 1] : "";
-  const chars = Array.from(text);
-  const before = chars.slice(0, Math.max(0, col - 1)).join("");
-  const frag = chars.slice(Math.max(0, col - 1), Math.max(0, col - 1) + len).join("");
   const gutter = Math.max(2, String(lineNo).length);
-  let out = `错误[${d.code}]  ${d.p}:${d.l}:${d.c}\n`;
-  out += `  ${String(lineNo).padStart(gutter)} | ${text}\n`;
-  out += `  ${" ".repeat(gutter)} | ${" ".repeat(__width(before))}${"^".repeat(Math.max(1, __width(frag)))} ${d.msg}`;
-  if (d.hint) out += `\n\n  提示：${d.hint}`;
-  return out;
+  const maxLine = Math.max(1, lines.length);
+  const visible = [lineNo - 1, lineNo, lineNo + 1].filter(n => n >= 1 && n <= maxLine).sort((a, b) => a - b);
+  const parts = [`错误[${d.code}]  ${d.p}:${d.l}:${d.c}`];
+  for (let i = 0; i < visible.length; i++) {
+    const n = visible[i];
+    if (i > 0 && n > visible[i - 1] + 1) parts.push(`  ${" ".repeat(gutter)} | ⋮`);
+    const text = lines[n - 1] || "";
+    parts.push(`  ${String(n).padStart(gutter)} | ${text}`.trimEnd());
+    if (n === lineNo) {
+      const chars = Array.from(text);
+      const before = chars.slice(0, Math.max(0, col - 1)).join("");
+      const frag = chars.slice(Math.max(0, col - 1), Math.max(0, col - 1) + len).join("");
+      parts.push(`  ${" ".repeat(gutter)} | ${" ".repeat(__width(before))}${"^".repeat(Math.max(1, __width(frag)))} ${d.msg}`);
+    }
+  }
+  if (d.hint) parts.push(`\n  提示：${d.hint}`);
+  return parts.join("\n");
 }
 
 function __fault(code, message, hint, site) {
@@ -384,6 +394,16 @@ function __listGet(a, i, site) {
   return a[Number(i)];
 }
 function __listPush(a, v) { a.push(v); return undefined; }
+function __listCheckIndex(a, i, site) {
+  if (i < 0n || i >= BigInt(a.length)) {
+    __fault("E0705", `列表下标 ${i} 越界了，列表一共有 ${a.length} 个元素（下标 0 到 ${a.length - 1}）`,
+      "检查下标范围，或用 len() 先确认列表长度。", site);
+  }
+}
+function __listSet(a, i, v, site) { __listCheckIndex(a, i, site); a[Number(i)] = v; return undefined; }
+function __listRemoveAt(a, i, site) { __listCheckIndex(a, i, site); return a.splice(Number(i), 1)[0]; }
+function __listContains(a, v) { for (const item of a) { if (__eq(item, v)) return true; } return false; }
+function __recordUpdate(rec, updates) { return __record(rec.__t, Object.assign({}, rec.__f, updates)); }
 function __field(rec, name, site) {
   if (rec && rec.__r === true && Object.prototype.hasOwnProperty.call(rec.__f, name)) {
     return rec.__f[name];
@@ -571,10 +591,20 @@ class _JsEmitter:
         if isinstance(node, N.ReturnStmt):
             value = self.expr(node.value) if node.value is not None else "undefined"
             return [pad + f"throw new __Return({value});"]
+        if isinstance(node, (N.BreakStmt, N.ContinueStmt)):
+            cls = "__Break" if isinstance(node, N.BreakStmt) else "__Continue"
+            return [pad + f"throw new {cls}();"]
         if isinstance(node, N.WhileStmt):
-            out = [pad + f"while ({self.expr(node.cond)}) {{"]
+            out = [pad + f"while ({self.expr(node.cond)}) {{", pad + "  try {"]
             out.extend(self.block_stmt(node.body, indent + 4))
-            out.append(pad + "}")
+            out.extend([
+                pad + "  } catch (e) {",
+                pad + "    if (e instanceof __Break) break;",
+                pad + "    if (e instanceof __Continue) continue;",
+                pad + "    throw e;",
+                pad + "  }",
+                pad + "}",
+            ])
             return out
         if isinstance(node, N.ForRangeStmt):
             return self.for_loop(node, indent)
@@ -610,14 +640,28 @@ class _JsEmitter:
                 out.append(pad + f"  for (let {v} = {start_t}; {v} <= {end_t}; {v} += 1n) {{")
             else:
                 out.append(pad + f"  for (let {v} = {start_t}; {v} < {end_t}; {v} += 1n) {{")
-            out.extend(self.block_stmt(node.body, indent + 4))
+            out.append(pad + "    try {")
+            out.extend(self.block_stmt(node.body, indent + 8))
+            out.extend(self._loop_catch_lines(pad + "    "))
             out.append(pad + "  }")
             out.append(pad + "}")
             return out
         out = [pad + f"for (const {v} of {self.expr(iterable)}) {{"]
+        out.append(pad + "  try {")
         out.extend(self.block_stmt(node.body, indent + 4))
+        out.extend(self._loop_catch_lines(pad + "  "))
         out.append(pad + "}")
         return out
+
+    @staticmethod
+    def _loop_catch_lines(pad: str) -> list[str]:
+        return [
+            pad + "} catch (e) {",
+            pad + "  if (e instanceof __Break) break;",
+            pad + "  if (e instanceof __Continue) continue;",
+            pad + "  throw e;",
+            pad + "}",
+        ]
 
     # ---- 表达式 ----
 
@@ -634,6 +678,15 @@ class _JsEmitter:
             return self.var_ref(node)
         if isinstance(node, N.Unary):
             return self.unary(node)
+        if isinstance(node, N.TryExpr):
+            tmp = self.tmp("try")
+            return "\n".join([
+                "(() => {",
+                f"  const {tmp} = {self.expr(node.operand)};",
+                f"  if ({tmp} && ({tmp}.__v === \"Err\" || {tmp}.__v === \"None\")) throw new __Return({tmp});",
+                f"  return {tmp}.__f[0];",
+                "})()",
+            ])
         if isinstance(node, N.Binary):
             return self.binary(node)
         if isinstance(node, N.Call):
@@ -650,6 +703,11 @@ class _JsEmitter:
             owner = "Option" if node.ctor in ("Some", "None") else "Result"
             args = ", ".join(self.expr(a) for a in node.args)
             return f"__enum({_js_str(owner)}, {_js_str(node.ctor)}, [{args}])"
+        if isinstance(node, N.RecordUpdate):
+            base = self.expr(node.base)
+            updates = ", ".join(f"{_js_str(fname)}: {self.expr(value)}"
+                                for fname, _, value in node.fields)
+            return f"__recordUpdate({base}, {{{updates}}})"
         if isinstance(node, N.RecordLit):
             tname = node.type_info.name if node.type_info is not None else node.type_name
             fields = ", ".join(f"{_js_str(fname)}: {self.expr(value)}"
@@ -778,6 +836,12 @@ class _JsEmitter:
                 return f"__listGet({recv}, {args[0]}, {site})"
             if name == "push":
                 return f"__listPush({recv}, {args[0]})"
+            if name == "set":
+                return f"__listSet({recv}, {args[0]}, {args[1]}, {site})"
+            if name == "remove_at":
+                return f"__listRemoveAt({recv}, {args[0]}, {site})"
+            if name == "contains":
+                return f"__listContains({recv}, {args[0]})"
             raise AssertionError(name)
         if rty == "String":
             unary = {
@@ -847,8 +911,13 @@ class _JsEmitter:
         s = self.tmp("scrut")
         lines = ["(() => {", f"  const {s} = {self.expr(node.scrutinee)};"]
         for arm in node.arms:
-            if arm.pattern_name == "_":
+            if arm.pattern_name == "_" and arm.pattern_kind != "literal":
                 lines.append("  {")
+                lines.extend(self.arm_body(arm, 4))
+                lines.append("  }")
+            elif arm.pattern_kind == "literal":
+                lit = self._literal_js(node.scrutinee.ty, arm.literal)
+                lines.append(f"  if (__eq({s}, {lit})) {{")
                 lines.extend(self.arm_body(arm, 4))
                 lines.append("  }")
             else:
@@ -863,6 +932,16 @@ class _JsEmitter:
         )
         lines.append("})()")
         return "\n".join(lines)
+
+    @staticmethod
+    def _literal_js(ty: str, value: Any) -> str:
+        if ty == "Int":
+            return f"({value}n)"
+        if ty == "Float":
+            return repr(float(value))
+        if ty == "Bool":
+            return "true" if value else "false"
+        return _js_str(value)
 
     def arm_body(self, arm: N.MatchArm, indent: int) -> list[str]:
         pad = " " * indent
@@ -891,7 +970,7 @@ def _html_page(title: str, js: str) -> str:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{safe_title} · 芽语言小工具</title>
+  <title>{safe_title} · 芽语言交互页</title>
   <style>
     :root {{ color-scheme: light; }}
     * {{ box-sizing: border-box; }}
@@ -934,7 +1013,7 @@ def _html_page(title: str, js: str) -> str:
 <body>
   <main>
     <h1>{safe_title}</h1>
-    <p class="hint">在弹出的输入框中按提示文字输入内容，你的输入会回显在下方记录里；点击「取消」表示输入结束。</p>
+    <p class="hint">这是一个运行在浏览器里的命令行式交互页（不是按钮/表单界面）：print 结果显示在下方终端记录里，input 会弹出输入框并回显输入；点击「取消」表示输入结束。</p>
     <pre id="ya-output"></pre>
   </main>
   <script type="module">

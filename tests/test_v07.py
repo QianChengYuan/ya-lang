@@ -243,6 +243,116 @@ class LspEndToEndTest(unittest.TestCase):
             if lsp.proc.poll() is None:
                 lsp.proc.kill()
 
+    def test_multiple_diagnostics_and_quickfix_code_action(self) -> None:
+        lsp = LspClient()
+        try:
+            init = lsp.request("initialize", {
+                "processId": os.getpid(), "rootUri": ROOT.as_uri(), "capabilities": {},
+            })
+            self.assertTrue(init["result"]["capabilities"]["codeActionProvider"])
+            with tempfile.TemporaryDirectory() as tmp:
+                entry = Path(tmp) / "main.ya"
+                entry.write_text("", encoding="utf-8")
+                uri = entry.as_uri()
+                code = 'fn main() {\n    let x = 1\n    x = 2\n    print(nope)\n}\n'
+                lsp.notify("textDocument/didOpen", {
+                    "textDocument": {"uri": uri, "languageId": "ya", "version": 1, "text": code},
+                })
+                msg = lsp.wait_for(lambda m: m.get("method") == "textDocument/publishDiagnostics"
+                                   and m["params"]["uri"] == uri and m["params"]["diagnostics"])
+                diags = msg["params"]["diagnostics"]
+                self.assertEqual({d["code"] for d in diags}, {"E0403", "E0401"}, diags)
+                act = lsp.request("textDocument/codeAction", {
+                    "textDocument": {"uri": uri},
+                    "range": diags[0]["range"] if diags[0]["code"] == "E0403" else {
+                        "start": {"line": 2, "character": 4}, "end": {"line": 2, "character": 5},
+                    },
+                    "context": {"diagnostics": diags},
+                })["result"]
+                actions = [a for a in act if "var" in a["title"]]
+                self.assertEqual(len(actions), 1, act)
+                edit = actions[0]["edit"]["changes"][uri][0]
+                self.assertEqual(edit["newText"], "var")
+                fixed = code[:0] + "fn main() {\n    var x = 1\n    x = 2\n    print(nope)\n}\n"
+                lsp.clear()
+                lsp.notify("textDocument/didChange", {
+                    "textDocument": {"uri": uri, "version": 2},
+                    "contentChanges": [{"text": fixed}],
+                })
+                msg2 = lsp.wait_for(lambda m: m.get("method") == "textDocument/publishDiagnostics"
+                                    and m["params"]["uri"] == uri and m["params"]["diagnostics"])
+                codes2 = {d["code"] for d in msg2["params"]["diagnostics"]}
+                self.assertEqual(codes2, {"E0401"}, msg2)
+            self.assertEqual(lsp.close(), 0)
+        finally:
+            if lsp.proc.poll() is None:
+                lsp.proc.kill()
+
+
+class LspModuleCompletionAndSignatureTest(unittest.TestCase):
+    def test_module_completion_signature_help_and_unknown_receiver(self) -> None:
+        lsp = LspClient()
+        try:
+            init = lsp.request("initialize", {
+                "processId": os.getpid(), "rootUri": ROOT.as_uri(), "capabilities": {},
+            })
+            caps = init["result"]["capabilities"]
+            self.assertEqual(caps["signatureHelpProvider"]["triggerCharacters"], ["(", ","])
+            with tempfile.TemporaryDirectory() as tmp:
+                entry = Path(tmp) / "main.ya"
+                uri = entry.as_uri()
+                good = (
+                    "use stdlib.text\n"
+                    "fn add2(a: Int, b: Int) -> Int { a + b }\n"
+                    "fn main() {\n"
+                    "    let 半径 = 2.5\n"
+                    '    let ok = text.to_int("12")\n'
+                    "    print(add2(1, 2))\n"
+                    "}\n"
+                )
+                lsp.notify("textDocument/didOpen", {
+                    "textDocument": {"uri": uri, "languageId": "ya", "version": 1, "text": good},
+                })
+                lsp.wait_for(lambda m: m.get("method") == "textDocument/publishDiagnostics"
+                             and m["params"]["uri"] == uri and m["params"]["diagnostics"] == [])
+                broken = good.replace('text.to_int("12")', "text.")
+                lsp.notify("textDocument/didChange", {
+                    "textDocument": {"uri": uri, "version": 2},
+                    "contentChanges": [{"text": broken}],
+                })
+                line = broken.split("\n").index("    let ok = text.")
+                comp = lsp.request("textDocument/completion", {
+                    "textDocument": {"uri": uri},
+                    "position": {"line": line, "character": len("    let ok = text.")},
+                })["result"]
+                labels = {i["label"] for i in comp}
+                self.assertTrue({"is_digits", "to_int", "join"}.issubset(labels), sorted(labels))
+                details = [i.get("detail", "") for i in comp if i["label"] == "to_int"]
+                self.assertIn("fn to_int(s: String) -> Result<Int, String>", details[0])
+
+                sig_pos = _position_of(good, "add2(1, 2)", len("add2(1,"))
+                sig = lsp.request("textDocument/signatureHelp", {
+                    "textDocument": {"uri": uri}, "position": sig_pos,
+                })["result"]
+                self.assertEqual(sig["activeParameter"], 1, sig)
+                self.assertIn("fn add2(a: Int, b: Int) -> Int", sig["signatures"][0]["label"])
+
+                unknown = good.replace('text.to_int("12")', "不存在的变量.")
+                lsp.notify("textDocument/didChange", {
+                    "textDocument": {"uri": uri, "version": 3},
+                    "contentChanges": [{"text": unknown}],
+                })
+                uline = unknown.split("\n").index("    let ok = 不存在的变量.")
+                ucomp = lsp.request("textDocument/completion", {
+                    "textDocument": {"uri": uri},
+                    "position": {"line": uline, "character": len("    let ok = 不存在的变量.")},
+                })["result"]
+                self.assertEqual(ucomp, [], ucomp)
+            self.assertEqual(lsp.close(), 0)
+        finally:
+            if lsp.proc.poll() is None:
+                lsp.proc.kill()
+
 
 if __name__ == "__main__":
     unittest.main()

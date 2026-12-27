@@ -15,11 +15,12 @@ from __future__ import annotations
 
 import argparse
 import html
+import os
 import re
 import sys
 from pathlib import Path
 
-from playground_page import render_playground_body
+from playground_page import copy_pyodide_package, render_playground_body
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -763,7 +764,9 @@ def _shell(title: str, body: str, active: str, toc: list[tuple[int, str, str]] |
 """
 
 
-def build_site(root: Path | None = None, out: Path | None = None) -> list[Path]:
+def build_site(root: Path | None = None, out: Path | None = None,
+               pyodide_base: str | None = None,
+               local_pyodide_dir: Path | None = None) -> list[Path]:
     """生成整个文档网站，返回所有写出的文件路径。"""
     root = (root or ROOT).resolve()
     out = out or (root / "site")
@@ -791,12 +794,20 @@ def build_site(root: Path | None = None, out: Path | None = None) -> list[Path]:
     written.append(index_path)
 
     playground_path = out / "playground.html"
+    local_files: list[Path] = []
+    if local_pyodide_dir is not None:
+        local_files = copy_pyodide_package(Path(local_pyodide_dir), out / "pyodide")
+    effective_base = None if local_pyodide_dir is not None else (
+        pyodide_base or os.environ.get("YA_PYODIDE_BASE") or None
+    )
     playground_path.write_text(
-        _shell("在线演练场", render_playground_body(root), "playground.html", None,
-               version, full_width=True),
+        _shell("在线演练场", render_playground_body(
+            root, pyodide_base=effective_base, local_pyodide=local_pyodide_dir is not None,
+        ), "playground.html", None, version, full_width=True),
         encoding="utf-8", newline="\n",
     )
     written.append(playground_path)
+    written.extend(local_files)
 
     for page in DOC_PAGES:
         source = docs_dir / page["source"]
@@ -876,11 +887,21 @@ ya run        # 在 src/main.ya 中写 use text_tools 即可使用</code></pre><
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="生成芽语言文档网站")
     parser.add_argument("--out", default=str(ROOT / "site"), help="输出目录（默认仓库下的 site/）")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--pyodide-base", default=None,
+                       help="自定义 Pyodide 镜像根 URL（也可用环境变量 YA_PYODIDE_BASE）")
+    group.add_argument("--local-pyodide", default=None,
+                       help="本地 Pyodide npm 包解压目录（含 pyodide.js），复制到站点 pyodide/ 实现离线同源部署")
     args = parser.parse_args(argv)
     out = Path(args.out)
     if not out.is_absolute():
         out = Path.cwd() / out
-    written = build_site(ROOT, out)
+    try:
+        written = build_site(ROOT, out, pyodide_base=args.pyodide_base,
+                             local_pyodide_dir=Path(args.local_pyodide) if args.local_pyodide else None)
+    except (ValueError, OSError) as exc:
+        print(f"错误：生成网站失败：{exc}", file=sys.stderr)
+        return 1
     print(f"文档网站已生成：{out}")
     print(f"共 {len(written)} 个文件（首页、在线演练场、{len(DOC_PAGES)} 篇文档、样式表）。")
     print(f"本地预览：python -m http.server 8000 -d {out}")

@@ -238,6 +238,39 @@ class PlaygroundSiteTest(unittest.TestCase):
             self.assertTrue(r2["ok"], r2["stderr"])
             self.assertEqual(r2["stdout"], "世\n")
 
+    def test_local_pyodide_and_mirror_options(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            pkg = base / "package"
+            (pkg / "nested").mkdir(parents=True)
+            (pkg / "pyodide.js").write_text("// fake runtime for packaging test", encoding="utf-8")
+            (pkg / "pyodide.asm.wasm").write_bytes(b"\x00asm")
+            (pkg / "nested" / "python_stdlib.zip").write_bytes(b"PK\x05\x06")
+
+            out_local = base / "site_local"
+            build_site.build_site(ROOT, out_local, local_pyodide_dir=pkg)
+            self.assertTrue((out_local / "pyodide" / "pyodide.js").is_file())
+            self.assertTrue((out_local / "pyodide" / "pyodide.asm.wasm").is_file())
+            self.assertTrue((out_local / "pyodide" / "nested" / "python_stdlib.zip").is_file())
+            page = (out_local / "playground.html").read_text(encoding="utf-8")
+            payload = _extract_payload(page)
+            self.assertEqual(payload["pyodideScript"], "pyodide/pyodide.js")
+            self.assertEqual(payload["pyodideIndex"], "pyodide/")
+            self.assertIn('get("pyodide_base")', page)
+
+            out_mirror = base / "site_mirror"
+            build_site.build_site(ROOT, out_mirror, pyodide_base="https://mirror.example.com/pyodide/314/")
+            payload_m = _extract_payload((out_mirror / "playground.html").read_text(encoding="utf-8"))
+            self.assertEqual(payload_m["pyodideScript"],
+                             "https://mirror.example.com/pyodide/314/pyodide.js")
+            self.assertEqual(payload_m["pyodideIndex"],
+                             "https://mirror.example.com/pyodide/314/")
+
+            bad_pkg = base / "not_pyodide"
+            bad_pkg.mkdir()
+            with self.assertRaises(ValueError):
+                build_site.build_site(ROOT, base / "bad", local_pyodide_dir=bad_pkg)
+
 
 if __name__ == "__main__":
     unittest.main()

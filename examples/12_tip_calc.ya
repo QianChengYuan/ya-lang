@@ -1,16 +1,29 @@
-# 12_tip_calc.ya —— 小费计算器（v0.5 网页小工具示例）
+# 12_tip_calc.ya —— 小费计算器（支持安全数值解析与 ? 错误传播）
 # 用法：ya build examples/12_tip_calc.ya 后打开 dist/12_tip_calc.html，
 #       或运行 node dist/12_tip_calc.mjs 并在终端输入金额与小费百分比。
+
+use stdlib.text
+
+type TipResult = { tip: Float, total: Float }
+
+fn calc_tip(amount_text: String, percent_text: String) -> Result<TipResult, String> {
+    let amount = text.to_float(amount_text)?
+    let percent = text.to_float(percent_text)?
+    let tip = amount * percent / 100.0
+    Ok(TipResult(tip: tip, total: amount + tip))
+}
 
 fn main() {
     print("小费计算器")
     print("请输入消费金额（元）：")
-    let amount = input().to_float()
+    let amount_text = input()
     print("请输入小费百分比（如 15）：")
-    let percent = input().to_int()
-    let rate = percent.to_float() / 100.0
-    let tip = amount * rate
-    let total = amount + tip
-    print("小费：{tip.to_string()} 元")
-    print("合计：{total.to_string()} 元")
+    let percent_text = input()
+    match calc_tip(amount_text, percent_text) {
+        Ok(r) => {
+            print("小费：{r.tip.to_string()} 元")
+            print("合计：{r.total.to_string()} 元")
+        }
+        Err(reason) => print("输入有误：{reason}")
+    }
 }

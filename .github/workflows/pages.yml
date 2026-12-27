@@ -23,6 +23,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: 生成网站与在线演练场
+        env:
+          # 可选：在仓库 Settings → Variables 配置 YA_PYODIDE_BASE 镜像根地址（未配置则用默认 CDN）
+          YA_PYODIDE_BASE: ${{ vars.YA_PYODIDE_BASE }}
         run: python tools/build_site.py
       - uses: actions/upload-pages-artifact@v3
         with:

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import dataclasses
+import importlib.util
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -162,8 +163,14 @@ class Session:
         candidates = [
             module.path.parent.joinpath(*item.path).with_suffix(".ya"),
             Path.cwd().joinpath(*item.path).with_suffix(".ya"),
-            Path(__file__).resolve().parents[2].joinpath(*item.path).with_suffix(".ya"),
         ]
+        # 标准库既支持源码目录（stdlib/*.ya），也支持随 wheel 安装的包数据（ya.stdlib）。
+        stdlib_dir = _stdlib_dir()
+        if stdlib_dir is not None and item.path and item.path[0] == "stdlib":
+            candidates.append(stdlib_dir.joinpath(*item.path[1:]).with_suffix(".ya"))
+        candidates.append(
+            Path(__file__).resolve().parents[2].joinpath(*item.path).with_suffix(".ya")
+        )
         if self.entry is not None:
             candidates.append(self.entry.path.parent.joinpath(*item.path).with_suffix(".ya"))
         if self.project is not None:
@@ -249,18 +256,32 @@ class Session:
 
         for root in roots:
             visit(root)
+        all_errors: list[Diagnostic] = []
         for m in order:
             if m in self._compiled:
                 continue
+            module_errors: list[Diagnostic] = []
             try:
                 name_resolve(m.program, m)
             except CompileError as err:
-                raise attach_source(err, m.display, m.source)
+                module_errors.extend(attach_source(err, m.display, m.source).diagnostics)
+            # 即使部分语句名称解析失败，也检查其余未损坏语句以收集独立类型错误。
             try:
                 type_check(m.program, m)
             except CompileError as err:
-                raise attach_source(err, m.display, m.source)
-            self._compiled.add(m)
+                module_errors.extend(attach_source(err, m.display, m.source).diagnostics)
+            if module_errors:
+                all_errors.extend(module_errors)
+            else:
+                self._compiled.add(m)
+        if all_errors:
+            unique: dict[tuple[Any, ...], Diagnostic] = {}
+            for d in all_errors:
+                key = (d.path, d.code, d.span.line, d.span.column, d.message)
+                unique.setdefault(key, d)
+            ordered = sorted(unique.values(),
+                             key=lambda d: (d.path, d.span.line, d.span.column))
+            raise CompileError(ordered)
 
     def compile(self) -> Module:
         """按依赖顺序对全部模块做名称解析与类型检查，返回入口模块。"""
@@ -268,6 +289,28 @@ class Session:
             raise AssertionError("Session 没有入口模块")
         self._compile_roots([self.entry])
         return self.entry
+
+
+def _stdlib_dir() -> Path | None:
+    """返回标准库 .ya 文件所在目录，兼容源码树、普通 wheel 安装与 PEP 660 可编辑安装。"""
+    direct = Path(__file__).resolve().parent / "stdlib"
+    if direct.is_dir():
+        return direct
+    try:
+        spec = importlib.util.find_spec("ya.stdlib")
+    except (ImportError, AttributeError, ValueError):
+        spec = None
+    if spec is not None:
+        if spec.submodule_search_locations:
+            candidate = Path(next(iter(spec.submodule_search_locations)))
+            if candidate.is_dir():
+                return candidate
+        if spec.origin:
+            candidate = Path(spec.origin).resolve().parent
+            if candidate.is_dir():
+                return candidate
+    source_tree = Path(__file__).resolve().parents[2] / "stdlib"
+    return source_tree if source_tree.is_dir() else None
 
 
 def load_import(session: Session, module: Module, item: N.UseDecl) -> Module:

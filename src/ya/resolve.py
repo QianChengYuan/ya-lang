@@ -56,6 +56,8 @@ class _Resolver:
         self.module = module
         self.globals: dict[str, Sym] = {}
         self.scopes: list[dict[str, Sym]] = [self.globals]
+        self.errors: list[Diagnostic] = []
+        self.loop_depth = 0
         for name, info in BUILTINS.items():
             self.globals[name] = Sym(name, "builtin", Span(1, 1, 1), ty=info["ret"],
                                      params=info["params"], arity=info["arity"])
@@ -107,11 +109,42 @@ class _Resolver:
         if module is not None:
             self.module = module
 
-        # 第一遍：登记全部类型、枚举构造器与函数
+        # 第一遍：登记全部类型、枚举构造器与函数；单条声明出错不阻止其余声明。
         for item in program.items:
             if isinstance(item, N.TypeDecl):
-                self._register_type(item)
+                try:
+                    self._register_type(item)
+                except CompileError as err:
+                    self.errors.extend(err.diagnostics)
+                    item.has_error = True
         for item in program.items:
+            if isinstance(item, N.FnDecl):
+                try:
+                    sym = Sym(item.name, "fn", item.name_span, ty=item.ret or "Void",
+                              params=[p.type_name for p in item.params],
+                              arity=len(item.params), decl=item, pub=item.pub)
+                    item.sym = sym
+                    if self.module is not None:
+                        self.module.functions[item.name] = sym
+                    self._declare_global(sym, "函数")
+                except CompileError as err:
+                    self.errors.extend(err.diagnostics)
+                    item.has_error = True
+
+        # 第二遍：解析每个函数的函数体（函数体内部也按语句恢复）。
+        for item in program.items:
+            if isinstance(item, N.FnDecl) and not getattr(item, "has_error", False):
+                self._resolve_fn(item)
+        if self.errors:
+            raise CompileError(self.errors)
+
+    def resolve_item(self, item: Any) -> None:
+        """REPL 增量解析：按输入顺序登记并解析单个顶层条目。"""
+        start_errors = len(self.errors)
+        try:
+            if isinstance(item, N.TypeDecl):
+                self._register_type(item)
+                return
             if isinstance(item, N.FnDecl):
                 sym = Sym(item.name, "fn", item.name_span, ty=item.ret or "Void",
                           params=[p.type_name for p in item.params],
@@ -120,31 +153,16 @@ class _Resolver:
                 if self.module is not None:
                     self.module.functions[item.name] = sym
                 self._declare_global(sym, "函数")
-
-        # 第二遍：解析每个函数的函数体
-        for item in program.items:
-            if isinstance(item, N.FnDecl):
                 self._resolve_fn(item)
-
-    def resolve_item(self, item: Any) -> None:
-        """REPL 增量解析：按输入顺序登记并解析单个顶层条目。"""
-        if isinstance(item, N.TypeDecl):
-            self._register_type(item)
-            return
-        if isinstance(item, N.FnDecl):
-            sym = Sym(item.name, "fn", item.name_span, ty=item.ret or "Void",
-                      params=[p.type_name for p in item.params],
-                      arity=len(item.params), decl=item, pub=item.pub)
-            item.sym = sym
-            if self.module is not None:
-                self.module.functions[item.name] = sym
-            self._declare_global(sym, "函数")
-            self._resolve_fn(item)
-            return
-        if isinstance(item, N.UseDecl):
-            return
-        self.scopes = [self.globals]
-        self._resolve_stmt(item)
+            elif not isinstance(item, N.UseDecl):
+                self.scopes = [self.globals]
+                self._resolve_stmt(item)
+        finally:
+            self.scopes = [self.globals]
+            new_errors = self.errors[start_errors:]
+            del self.errors[start_errors:]
+            if new_errors:
+                raise CompileError(new_errors)
 
     def _register_type(self, td: N.TypeDecl) -> None:
         if td.name in self.globals:
@@ -177,13 +195,41 @@ class _Resolver:
 
     def _resolve_fn(self, fn: N.FnDecl) -> None:
         self.scopes = [self.globals, {}]
-        for p in fn.params:
-            sym = Sym(p.name, "param", p.name_span, ty=p.type_name, mutable=False)
-            p.sym = sym
-            self._declare_param_or_local(sym, "参数")
-        for stmt in fn.body.items:
-            self._resolve_stmt(stmt)
-        self.scopes = [self.globals]
+        try:
+            for p in fn.params:
+                try:
+                    sym = Sym(p.name, "param", p.name_span, ty=p.type_name, mutable=False)
+                    p.sym = sym
+                    self._declare_param_or_local(sym, "参数")
+                except CompileError as err:
+                    self.errors.extend(err.diagnostics)
+                    p.has_error = True
+            self._resolve_stmt_list(fn.body.items, fn.body)
+        finally:
+            self.scopes = [self.globals]
+
+    def _declare_var_symbol(self, node: N.VarDecl, broken: bool = False) -> None:
+        sym = Sym(node.name, "var" if node.mutable else "let", node.name_span,
+                  ty="Error" if broken else (node.annotation or None), mutable=node.mutable, decl=node)
+        node.sym = sym
+        self._declare_param_or_local(sym, "变量")
+
+    def _resolve_stmt_list(self, items: list[Any], owner: Any) -> None:
+        for stmt in items:
+            if getattr(stmt, "has_error", False):
+                owner.has_error = True
+                continue
+            try:
+                self._resolve_stmt(stmt)
+            except CompileError as err:
+                self.errors.extend(err.diagnostics)
+                stmt.has_error = True
+                owner.has_error = True
+                if isinstance(stmt, N.VarDecl) and stmt.sym is None:
+                    try:
+                        self._declare_var_symbol(stmt, broken=True)
+                    except CompileError as dup:
+                        self.errors.extend(dup.diagnostics)
 
     def _declare_param_or_local(self, sym: Sym, what: str) -> None:
         scope = self.scopes[-1]
@@ -206,10 +252,7 @@ class _Resolver:
         if isinstance(node, N.VarDecl):
             if node.value is not None:
                 self._resolve_expr(node.value)
-            sym = Sym(node.name, "var" if node.mutable else "let", node.name_span,
-                      ty=node.annotation or None, mutable=node.mutable, decl=node)
-            node.sym = sym
-            self._declare_param_or_local(sym, "变量")
+            self._declare_var_symbol(node)
             return
         if isinstance(node, N.Assign):
             self._resolve_assign(node)
@@ -219,21 +262,34 @@ class _Resolver:
             if node.value is not None:
                 self._resolve_expr(node.value)
             return
+        if isinstance(node, (N.BreakStmt, N.ContinueStmt)):
+            if self.loop_depth <= 0:
+                what = "break" if isinstance(node, N.BreakStmt) else "continue"
+                self.fail("E0207", f"{what} 只能写在 for 或 while 循环里", node.span,
+                          f"把 {what} 放进循环体中；提前结束整个函数请用 return。")
+            return
         if isinstance(node, N.WhileStmt):
             self._resolve_expr(node.cond)
-            self._resolve_block(node.body, new_scope=True)
+            self.loop_depth += 1
+            try:
+                self._resolve_block(node.body, new_scope=True)
+            finally:
+                self.loop_depth -= 1
             return
         if isinstance(node, N.ForRangeStmt):
             self._resolve_expr(node.iterable)
             self.scopes.append({})
-            var = node.var
-            # 循环变量类型由检查阶段根据区间或列表元素确定
-            sym = Sym(var.name, "let", var.name_span, ty=None, mutable=False, decl=var)
-            var.sym = sym
-            self._declare_param_or_local(sym, "循环变量")
-            for stmt in node.body.items:
-                self._resolve_stmt(stmt)
-            self.scopes.pop()
+            self.loop_depth += 1
+            try:
+                var = node.var
+                # 循环变量类型由检查阶段根据区间或列表元素确定
+                sym = Sym(var.name, "let", var.name_span, ty=None, mutable=False, decl=var)
+                var.sym = sym
+                self._declare_param_or_local(sym, "循环变量")
+                self._resolve_stmt_list(node.body.items, node.body)
+            finally:
+                self.loop_depth -= 1
+                self.scopes.pop()
             return
         if isinstance(node, N.ExprStmt):
             self._resolve_expr(node.expr)
@@ -246,10 +302,11 @@ class _Resolver:
     def _resolve_block(self, block: N.Block, new_scope: bool) -> None:
         if new_scope:
             self.scopes.append({})
-        for stmt in block.items:
-            self._resolve_stmt(stmt)
-        if new_scope:
-            self.scopes.pop()
+        try:
+            self._resolve_stmt_list(block.items, block)
+        finally:
+            if new_scope:
+                self.scopes.pop()
 
     def _resolve_assign(self, node: N.Assign) -> None:
         ref = node.target
@@ -352,7 +409,7 @@ class _Resolver:
                           f"写成 {node.name}(...) 来构造一个值；无字段分支才能直接用名字。")
             node.sym = sym
             return
-        if isinstance(node, N.Unary):
+        if isinstance(node, (N.Unary, N.TryExpr)):
             self._resolve_expr(node.operand)
             return
         if isinstance(node, N.Binary):
@@ -379,16 +436,23 @@ class _Resolver:
             for _, _, value in node.fields:
                 self._resolve_expr(value)
             return
+        if isinstance(node, N.RecordUpdate):
+            self._resolve_expr(node.base)
+            for _, _, value in node.fields:
+                self._resolve_expr(value)
+            return
         if isinstance(node, N.MatchExpr):
             self._resolve_expr(node.scrutinee)
             for arm in node.arms:
                 self.scopes.append({})
-                for b in arm.bindings:
-                    sym = Sym(b.name, "let", b.name_span, ty="", mutable=False)
-                    b.sym = sym
-                    self._declare_param_or_local(sym, "绑定名")
-                self._resolve_expr(arm.body)
-                self.scopes.pop()
+                try:
+                    for b in arm.bindings:
+                        sym = Sym(b.name, "let", b.name_span, ty="", mutable=False)
+                        b.sym = sym
+                        self._declare_param_or_local(sym, "绑定名")
+                    self._resolve_expr(arm.body)
+                finally:
+                    self.scopes.pop()
             return
         if isinstance(node, N.Call):
             if node.qualifier is not None:

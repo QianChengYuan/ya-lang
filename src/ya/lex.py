@@ -6,7 +6,7 @@
 v0.1 支持：
 - 注释：# 到行尾
 - 标识符：Unicode 字母或下划线开头，可含数字（支持中文）
-- 关键字：22 个英文小写关键字
+- 关键字：24 个英文关键字（含 Some/None/Ok/Err 与新增的 break/continue）
 - 字面量：整数（可含下划线分隔）、小数、布尔、文本（支持 {表达式} 插值）
 - 运算符与标点：见 _PUNCT
 """
@@ -21,7 +21,7 @@ from .diagnostics import CompileError, Diagnostic, Span
 KEYWORDS = frozenset(
     {
         "fn", "let", "var", "if", "else", "match", "for", "in", "while", "return",
-        "type", "use", "pub", "true", "false", "and", "or", "not",
+        "break", "continue", "type", "use", "pub", "true", "false", "and", "or", "not",
         "Some", "None", "Ok", "Err",
     }
 )
@@ -29,7 +29,7 @@ KEYWORDS = frozenset(
 # 长符号要排在短符号前面，保证最长匹配
 _PUNCT = [
     "..=", "->", "=>", "==", "!=", "<=", ">=", "..",
-    "(", ")", "{", "}", "[", "]", ",", ":", ".", "+", "-", "*", "/", "%", "<", ">", "=", "|", ";",
+    "(", ")", "{", "}", "[", "]", ",", ":", ".", "+", "-", "*", "/", "%", "<", ">", "=", "|", ";", "?",
 ]
 
 _ESCAPES = {"n": "\n", "t": "\t", "\\": "\\", '"': '"', "{": "{", "}": "}"}

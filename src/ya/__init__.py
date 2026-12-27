@@ -1,6 +1,6 @@
 """芽语言（Ya）编译器原型。
 
-当前状态：v0.5 成苗——JavaScript 后端、项目配置、ya new 与 ya build。
+当前版本见 __version__；已支持 JS 后端、项目配置、远程静态芽圃、LSP 与在线演练场。
 """
 
 __version__ = "0.8.0"

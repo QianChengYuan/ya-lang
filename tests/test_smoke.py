@@ -7,9 +7,12 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -99,6 +102,37 @@ class CliSmokeTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("找不到文件", result.stderr)
 
+    def test_multiple_independent_errors_and_specific_hint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "multi.ya"
+            p.write_text(
+                'fn main() {\n    let a = "x" + 1\n    let b = nope\n    let c = "y" - 2\n}\n',
+                encoding="utf-8",
+            )
+            result = _run("check", str(p))
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr.count("错误[E0301]"), 2, result.stderr)
+        self.assertEqual(result.stderr.count("错误[E0401]"), 1, result.stderr)
+        self.assertNotIn("E0305", result.stderr)
+        self.assertIn(".to_string()", result.stderr)
+        self.assertIn("左边是 String", result.stderr)
+        self.assertIn("右边是 Int", result.stderr)
+
+    def test_break_outside_loop_and_inside_loop(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            outside = Path(tmp) / "outside.ya"
+            outside.write_text('fn main() {\n    break\n}\n', encoding="utf-8")
+            bad = _run("check", str(outside))
+            self.assertEqual(bad.returncode, 1)
+            self.assertIn("E0207", bad.stderr)
+            self.assertNotIn("先用 let 声明", bad.stderr)
+
+            inside = Path(tmp) / "inside.ya"
+            inside.write_text('fn main() {\n    var i = 0\n    while true {\n        i = i + 1\n        if i > 3 { break }\n        if i == 1 { continue }\n        print(i)\n    }\n}\n', encoding="utf-8")
+            ok = _run("run", str(inside))
+            self.assertEqual(ok.returncode, 0, ok.stderr)
+            self.assertEqual(ok.stdout, "2\n3\n")
+
 
 class LayoutSmokeTest(unittest.TestCase):
     def test_examples_exist(self) -> None:
@@ -121,6 +155,56 @@ class LayoutSmokeTest(unittest.TestCase):
             [sys.executable, "-c", code], capture_output=True, text=True, env=env
         )
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_non_editable_wheel_includes_stdlib(self) -> None:
+        """普通 pip install（非 -e）后，离开仓库目录也能导入随包分发的标准库。"""
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            wheels = base / "wheels"
+            site = base / "site"
+            outside = base / "outside"
+            for d in (wheels, site, outside):
+                d.mkdir()
+            cmd = [
+                sys.executable, "-m", "pip", "wheel", str(ROOT),
+                "--no-deps", "--no-build-isolation", "-w", str(wheels),
+            ]
+            build_dirs = [ROOT / "build"] + list((ROOT / "src").glob("*.egg-info"))
+            existed = {d: d.exists() for d in build_dirs}
+            try:
+                built = subprocess.run(
+                    cmd, cwd=base, capture_output=True, text=True, encoding="utf-8"
+                )
+            finally:
+                for d in build_dirs:
+                    if not existed[d] and d.is_dir():
+                        shutil.rmtree(d, ignore_errors=True)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            whl = next(wheels.glob("*.whl"))
+            with zipfile.ZipFile(whl) as zf:
+                names = set(zf.namelist())
+            self.assertIn("ya/stdlib/text.ya", names)
+            self.assertIn("ya/stdlib/test.ya", names)
+
+            installed = subprocess.run(
+                [sys.executable, "-m", "pip", "install", str(whl),
+                 "--no-deps", "--target", str(site)],
+                cwd=base, capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertEqual(installed.returncode, 0, installed.stderr)
+            prog = outside / "hello_std.ya"
+            prog.write_text(
+                'use stdlib.text\nfn main() {\n    print(text.len("小芽"))\n}\n',
+                encoding="utf-8",
+            )
+            env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+            env.update(PYTHONPATH=str(site), PYTHONIOENCODING="utf-8")
+            ran = subprocess.run(
+                [sys.executable, "-m", "ya", "run", str(prog)],
+                cwd=outside, env=env, capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+            self.assertEqual(ran.stdout, "2\n")
 
 
 if __name__ == "__main__":

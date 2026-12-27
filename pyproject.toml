@@ -13,5 +13,9 @@ license = {file = "LICENSE"}
 [project.scripts]
 ya = "ya.cli:main"
 
-[tool.setuptools.packages.find]
-where = ["src"]
+[tool.setuptools]
+packages = ["ya", "ya.stdlib"]
+package-dir = { "" = "src", "ya.stdlib" = "stdlib" }
+
+[tool.setuptools.package-data]
+"ya.stdlib" = ["*.ya"]

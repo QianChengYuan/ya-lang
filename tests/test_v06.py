@@ -1,0 +1,179 @@
+"""v0.6 补充测试：在线演练场运行接口与自包含页面构建。"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+TOOLS = ROOT / "tools"
+sys.path.insert(0, str(SRC))
+sys.path.insert(0, str(TOOLS))
+
+import build_site  # noqa: E402
+import playground_page  # noqa: E402
+from ya.playground import check_source, format_code, run_source  # noqa: E402
+
+
+def _ya_run(file: Path, stdin: str = "") -> subprocess.CompletedProcess[str]:
+    env = dict(os.environ, PYTHONPATH=str(SRC), PYTHONIOENCODING="utf-8")
+    return subprocess.run(
+        [sys.executable, "-m", "ya", "run", str(file)],
+        cwd=ROOT, env=env, input=stdin, capture_output=True, text=True, encoding="utf-8",
+    )
+
+
+def _extract_payload(html: str) -> dict:
+    match = re.search(
+        r'<script id="pg-data" type="application/json">(.*?)</script>',
+        html, flags=re.S,
+    )
+    assert match is not None, "页面缺少内嵌数据脚本"
+    raw_json = match.group(1)
+    assert "</script>" not in raw_json, "内嵌 JSON 未转义 </script>，会提前闭合脚本标签"
+    return json.loads(raw_json)
+
+
+class PlaygroundRunnerTest(unittest.TestCase):
+    def test_basic_and_stdlib_outputs_match_cli(self) -> None:
+        sources = [
+            'fn main() {\n    print("你好，演练场！")\n}\n',
+            'use stdlib.text\nuse stdlib.list\nfn main() {\n'
+            '    let xs = text.split("苹果,香蕉,梨", ",")\n'
+            '    print(text.join(xs, " / "))\n'
+            '    print(list.sum_int([1, 2, 3, 4]))\n}\n',
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            cli_file = tmp_dir / "cli_main" / "main.ya"
+            cli_file.parent.mkdir(parents=True)
+            for src in sources:
+                with self.subTest(source=src[:24]):
+                    cli_file.write_text(src, encoding="utf-8", newline="\n")
+                    expected = _ya_run(cli_file)
+                    got = run_source(src, workdir=tmp_dir / "pg")
+                    self.assertTrue(got["ok"], got["stderr"])
+                    self.assertEqual(got["code"], 0)
+                    self.assertEqual(got["stdout"], expected.stdout)
+                    self.assertEqual(got["stderr"], expected.stderr)
+
+    def test_stdin_lines_and_eof_match_cli(self) -> None:
+        src = (
+            "fn main() {\n"
+            '    print("金额：" + input())\n'
+            '    print(input().to_int() * 2)\n'
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            cli_file = tmp_dir / "main.ya"
+            cli_file.write_text(src, encoding="utf-8", newline="\n")
+            for stdin in ("100\n15\n", "100\n"):
+                with self.subTest(stdin=stdin):
+                    expected = _ya_run(cli_file, stdin=stdin)
+                    got = run_source(src, stdin=stdin, workdir=tmp_dir / "pg")
+                    self.assertEqual(got["code"], expected.returncode)
+                    self.assertEqual(got["stdout"], expected.stdout)
+                    self.assertEqual(got["stderr"], expected.stderr)
+                    if len(stdin.splitlines()) < 2:
+                        self.assertEqual(got["stage"], "run")
+                        self.assertIn("E0704", got["stderr"])
+
+    def test_compile_error_and_partial_stdout_match_cli(self) -> None:
+        sources = [
+            'fn main() {\n    let total = "十二元" + 1\n}\n',
+            'fn main() {\n    print("先打印这一句")\n    print(10 / 0)\n}\n',
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            cli_file = tmp_dir / "main.ya"
+            for src in sources:
+                with self.subTest(source=src[:24]):
+                    cli_file.write_text(src, encoding="utf-8", newline="\n")
+                    expected = _ya_run(cli_file)
+                    got = run_source(src, workdir=tmp_dir / "pg")
+                    self.assertFalse(got["ok"])
+                    self.assertEqual(got["code"], 1)
+                    self.assertEqual(got["stdout"], expected.stdout)
+                    self.assertEqual(got["stderr"], expected.stderr)
+                    self.assertIn("main.ya:", got["stderr"])
+
+    def test_check_source_and_format_code(self) -> None:
+        self.assertTrue(check_source('fn main() {\n    print(1 / 0)\n}\n')["ok"])
+        bad = check_source('fn main() {\n    let x = "a" + 1\n}\n')
+        self.assertFalse(bad["ok"])
+        self.assertEqual(bad["stage"], "compile")
+
+        res = format_code("fn main(){let x=1+2}\n")
+        self.assertTrue(res["ok"])
+        self.assertTrue(res["changed"])
+        self.assertFalse(format_code(res["formatted"])["changed"])
+
+
+class PlaygroundSiteTest(unittest.TestCase):
+    def test_site_contains_self_contained_playground(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            out = tmp_dir / "site"
+            written = build_site.build_site(ROOT, out)
+            self.assertIn(out / "playground.html", written)
+
+            page = (out / "playground.html").read_text(encoding="utf-8")
+            payload = _extract_payload(page)
+            self.assertIn("src/ya/playground.py", payload["pyFiles"])
+            self.assertIn("src/ya/check.py", payload["pyFiles"])
+            self.assertEqual(len(payload["stdlibFiles"]), 6)
+            self.assertGreaterEqual(len(payload["examples"]), 6)
+            self.assertIn("pyodide@", payload["pyodideScript"])
+
+            index = (out / "index.html").read_text(encoding="utf-8")
+            self.assertIn('href="playground.html"', index)
+            self.assertIn("在线演练场（免安装）", index)
+            self.assertIn('href="playground.html"', (out / "spec.html").read_text(encoding="utf-8"))
+
+            # 把内嵌源码解压到全新独立目录（不引用仓库的 src/stdlib），验证可独立运行。
+            ws = tmp_dir / "ws"
+            for rel, content in {**payload["pyFiles"], **payload["stdlibFiles"]}.items():
+                target = ws / rel
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content, encoding="utf-8", newline="\n")
+
+            payload_file = tmp_dir / "payload.json"
+            payload_file.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            driver_src = (
+                "import json as _j0\n"
+                f"_d = _j0.loads(open({str(payload_file)!r}, encoding='utf-8').read())\n"
+                "__YA_PY_FILES__ = _d['pyFiles']\n"
+                "__YA_STDLIB_FILES__ = _d['stdlibFiles']\n"
+                + playground_page._BOOTSTRAP_PY.replace("/ya-playground", ws.as_posix())
+                + "\nimport json as _j\n"
+                + "from ya.playground import run_source as _run\n"
+                + "r1 = _run(__EX0__)\n"
+                + "r2 = _run('use stdlib.text\\nfn main() {\\n    print(text.at(\"你好世界\", 2))\\n}\\n')\n"
+                + "print(_j.dumps([r1, r2], ensure_ascii=False))\n"
+            )
+            driver_src = driver_src.replace("__EX0__", repr(payload["examples"][0]["code"]))
+            script = tmp_dir / "driver.py"
+            script.write_text(driver_src, encoding="utf-8", newline="\n")
+            env = dict(os.environ)
+            env.pop("PYTHONPATH", None)
+            proc = subprocess.run(
+                [sys.executable, str(script)], cwd=tmp_dir, env=env,
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            r1, r2 = json.loads(proc.stdout.strip().splitlines()[-1])
+            self.assertTrue(r1["ok"], r1["stderr"])
+            self.assertTrue(r2["ok"], r2["stderr"])
+            self.assertEqual(r2["stdout"], "世\n")
+
+
+if __name__ == "__main__":
+    unittest.main()

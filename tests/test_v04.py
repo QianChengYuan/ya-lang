@@ -204,13 +204,13 @@ class SiteTest(unittest.TestCase):
             names = {p.name for p in written}
             self.assertEqual(
                 names,
-                {"index.html", "getting-started.html", "spec.html",
+                {"index.html", "playground.html", "getting-started.html", "spec.html",
                  "errors.html", "plan.html", "style.css"},
             )
             index = (out / "index.html").read_text(encoding="utf-8")
             self.assertIn("芽语言", index)
             self.assertIn('href="getting-started.html"', index)
-            self.assertIn("v0.5.1", index)
+            self.assertIn("v0.6.0", index)
 
             errors = (out / "errors.html").read_text(encoding="utf-8")
             self.assertIn("E0206", errors)
@@ -226,7 +226,7 @@ class SiteTest(unittest.TestCase):
 
             css = (out / "assets" / "style.css").read_text(encoding="utf-8")
             self.assertIn(".code-block", css)
-            for page in ("index", "getting-started", "spec", "errors", "plan"):
+            for page in ("index", "playground", "getting-started", "spec", "errors", "plan"):
                 html = (out / f"{page}.html").read_text(encoding="utf-8")
                 self.assertIn('<link rel="stylesheet" href="assets/style.css">', html)
                 self.assertIn('<footer class="site-footer">', html)

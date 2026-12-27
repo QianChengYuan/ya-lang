@@ -2,6 +2,19 @@
 
 本文件只记录「每个版本做了什么」，格式参照 Keep a Changelog 的简化版。
 
+## v0.6 —— 试种（2026-12-27）
+
+**目标**：让陌生人不用安装 Python 和编译器，打开网页就能运行并改一改芽语言程序。
+
+新增：
+
+- 在线演练场：`tools/build_site.py` 额外生成 `site/playground.html`，文档站顶部导航新增「在线演练场」，首页主按钮直达；部署到 GitHub Pages 后无需任何本地环境即可访问
+- 浏览器内直接运行同一套 Python 编译器与求值器：通过 Pyodide（固定版本 `314.0.8`，从 jsDelivr 加载）在 WebAssembly 里执行 `src/ya/`，代码不上传任何服务器；运行结果、四段式编译报错与运行时错误文本与本地 `ya run` 一致
+- 新增 `src/ya/playground.py`：`run_source` / `check_source` / `format_code` 接口接收源码字符串与预填 stdin 字符串，返回 JSON 可序列化结果，本地 CPython 与浏览器共用同一份逻辑
+- 演练场交互：7 个内置示例（含「看中文报错长什么样」演示与小费计算器自动预填输入）、Tab 缩进、`Ctrl/Cmd + Enter` 运行、类型检查、格式化、预填标准输入框、无后端依赖的压缩 URL hash「复制分享链接」
+- 新增 `.github/workflows/pages.yml`：push 到 `main` 时自动构建并发布 `site/` 到 GitHub Pages
+- 新增 `tests/test_v06.py`：覆盖运行器与 CLI 逐字一致性、stdin 耗尽 `E0704`、部分输出与报错分离，以及内嵌文件解包到独立空目录后脱离仓库运行；版本号升至 `0.6.0`
+
 ## v0.5.1 —— 修补（2026-12-27）
 
 修复与改进：

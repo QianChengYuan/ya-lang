@@ -6,7 +6,19 @@
 
 芽语言是一门写给中文普通人的**静态强类型**编程语言：源码后缀 `.ya`，语法朴素，报错说人话，让人从第一行代码起就把「类型」这件事想清楚。
 
-**当前状态：v0.5 成苗版——能把 `.ya` 编译成浏览器可直接运行的小工具。** JavaScript 后端（`.mjs` + 内联 HTML）、`ya new` 项目骨架、`ya build` 发布物、`ya.toml` 项目配置与本地路径/芽圃目录依赖雏形就绪；六个标准库模块、`ya check`/`ya fmt`/`ya test`/`ya repl`、VS Code 语法高亮、半小时入门教程与文档网站继续可用；`examples/11_wordbook.ya` 是交互式单词本，`examples/12_tip_calc.ya` 可直接构建成浏览器小工具。
+**当前状态：v0.6 试种版——打开网页就能直接写并运行芽语言，无需安装。** 在线演练场原型（Pyodide 在浏览器本地运行同一套编译器与求值器）、`site/playground.html` 构建、GitHub Pages 自动发布就绪；线上体验地址：**https://qianchengyuan.github.io/ya-lang/playground.html**。v0.5 的 JavaScript 后端（`.mjs` + 内联 HTML）、`ya new` 项目骨架、`ya build` 发布物与本地依赖雏形继续可用。
+
+## 在线演练场（免安装）
+
+- **线上直接用**：浏览器打开 https://qianchengyuan.github.io/ya-lang/playground.html （首次点「运行」会从 jsDelivr 加载约 10–15MB 的 Python WASM 环境，之后浏览器缓存秒开）。
+- **本地预览**（演练场需通过 HTTP 访问，不能直接 `file://` 双击打开）：
+
+  ```bash
+  python tools/build_site.py          # 生成 site/，其中包含 site/playground.html
+  python -m http.server 8000 -d site  # 浏览器访问 http://localhost:8000/playground.html
+  ```
+
+演练场支持示例切换、运行（`Ctrl/Cmd + Enter`）、类型检查、格式化、预填标准输入与「复制分享链接」（代码压缩在 URL hash 中，不经过服务器）。
 
 ## 快速开始（开发期）
 
@@ -75,9 +87,11 @@ ya-lang/
 │   ├── fmt.py            # 代码格式化器
 │   ├── repl.py           # 交互式 REPL（增量编译与求值）
 │   ├── js.py             # JavaScript 后端与浏览器 HTML 发布物（v0.5）
-│   └── project.py        # ya.toml 项目配置、ya new 与依赖解析（v0.5）
+│   ├── project.py        # ya.toml 项目配置、ya new 与依赖解析（v0.5）
+│   └── playground.py     # 在线演练场运行接口（v0.6）
 ├── tools/                # 文档网站生成器等开发工具
-│   └── build_site.py     # 生成静态文档网站到 site/
+│   ├── build_site.py     # 生成静态文档网站与在线演练场到 site/
+│   └── playground_page.py # 在线演练场自包含页面模板与内嵌数据
 ├── stdlib/               # 六个用 .ya 写成的标准库模块
 ├── syntaxes/             # VS Code TextMate 语法规则
 ├── examples/             # 12 个可直接运行的 .ya 程序（含网页小工具示例）
@@ -90,6 +104,7 @@ ya-lang/
 │   ├── test_v03.py       # v0.3 格式化与标准库测试
 │   ├── test_v04.py       # v0.4 REPL 与文档网站测试
 │   ├── test_v05.py       # v0.5 JS 后端、HTML 发布物、项目与依赖测试
+│   ├── test_v06.py       # v0.6 在线演练场运行接口与自包含页面测试
 │   └── ya/               # ya test 运行的 .ya 断言测试
 ├── pyproject.toml        # 打包与 ya 命令入口
 ├── CHANGELOG.md          # 更新日志

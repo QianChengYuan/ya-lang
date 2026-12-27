@@ -19,6 +19,8 @@ import re
 import sys
 from pathlib import Path
 
+from playground_page import render_playground_body
+
 ROOT = Path(__file__).resolve().parents[1]
 
 DOC_PAGES = [
@@ -30,6 +32,7 @@ DOC_PAGES = [
 
 _NAV = [
     ("index.html", "首页"),
+    ("playground.html", "在线演练场"),
     ("getting-started.html", "入门教程"),
     ("spec.html", "语言规范"),
     ("errors.html", "错误码手册"),
@@ -308,7 +311,8 @@ def _home_body(version: str) -> str:
   <h1>芽语言（Ya）</h1>
   <p class="hero-lead">写给中文普通人的<strong>静态强类型</strong>编程语言：源码后缀 <code>.ya</code>，语法朴素，报错说人话，让人从第一行代码起就把「类型」这件事想清楚。</p>
   <div class="hero-actions">
-    <a class="btn primary" href="getting-started.html">30 分钟入门</a>
+    <a class="btn primary" href="playground.html">▶ 在线演练场（免安装）</a>
+    <a class="btn" href="getting-started.html">30 分钟入门</a>
     <a class="btn" href="spec.html">看语言规范</a>
     <a class="btn" href="errors.html">查错误码</a>
   </div>
@@ -704,7 +708,7 @@ tbody tr:nth-child(even) td { background: #fafdfa; }
 
 
 def _shell(title: str, body: str, active: str, toc: list[tuple[int, str, str]] | None,
-           version: str, is_home: bool = False) -> str:
+           version: str, is_home: bool = False, full_width: bool = False) -> str:
     nav = "".join(
         f'<a class="{"active" if href == active else ""}" href="{href}">{label}</a>'
         for href, label in _NAV
@@ -719,8 +723,13 @@ def _shell(title: str, body: str, active: str, toc: list[tuple[int, str, str]] |
             '<aside class="sidebar"><div class="sidebar-title">本页目录</div>'
             f'<nav class="toc">{entries}</nav></aside>'
         )
-    layout_class = "layout" if (is_home or not toc) else "layout has-sidebar"
-    content = f'<div class="home">{body}</div>' if is_home else f'<article class="content">{body}</article>'
+    layout_class = "layout" if (is_home or full_width or not toc) else "layout has-sidebar"
+    if is_home:
+        content = f'<div class="home">{body}</div>'
+    elif full_width:
+        content = body
+    else:
+        content = f'<article class="content">{body}</article>'
     full_title = f"{title} · 芽语言（Ya）" if title != "首页" else "芽语言（Ya）——写给中文普通人的静态强类型编程语言"
     return f"""<!DOCTYPE html>
 <html lang="zh-CN">
@@ -781,6 +790,14 @@ def build_site(root: Path | None = None, out: Path | None = None) -> list[Path]:
     )
     written.append(index_path)
 
+    playground_path = out / "playground.html"
+    playground_path.write_text(
+        _shell("在线演练场", render_playground_body(root), "playground.html", None,
+               version, full_width=True),
+        encoding="utf-8", newline="\n",
+    )
+    written.append(playground_path)
+
     for page in DOC_PAGES:
         source = docs_dir / page["source"]
         markdown = source.read_text(encoding="utf-8")
@@ -803,7 +820,7 @@ def main(argv: list[str] | None = None) -> int:
         out = Path.cwd() / out
     written = build_site(ROOT, out)
     print(f"文档网站已生成：{out}")
-    print(f"共 {len(written)} 个文件（首页、{len(DOC_PAGES)} 篇文档、样式表）。")
+    print(f"共 {len(written)} 个文件（首页、在线演练场、{len(DOC_PAGES)} 篇文档、样式表）。")
     print(f"本地预览：python -m http.server 8000 -d {out}")
     return 0
 

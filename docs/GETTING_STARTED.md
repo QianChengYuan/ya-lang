@@ -169,10 +169,13 @@ fn main() {
 
 ```bash
 ya check hello.ya     # 只做类型检查，不运行
+ya check hello.ya --json  # 机器可读：把诊断以单个 JSON 对象打到标准输出（退出码不变）
 ya fmt hello.ya       # 统一缩进、空格与换行（省略文件时默认当前目录）
 ya fmt --check hello.ya  # 只检查格式，不改文件（不符合时打印差异 diff）
 ya test               # 运行 tests/ya/*_test.ya
 ```
+
+`ya check --json` 输出形如 `{"version": …, "ok": false, "file": "hello.ya", "error_count": 1, "diagnostics": [{"code": "E0301", "severity": "error", "message": …, "hint": …, "path": "hello.ya", "line": 3, "column": 11, "length": 1, "related": []}]}`，标准错误保持为空，适合接进 CI 或编辑器；命令行级错误（找不到文件 `E0001`、没有项目入口 `E0003`）也以同样的诊断结构给出。
 
 出错时是「四段式」中文报错：错误码 + 行列位置 + 代码片段 + 修改建议，例如 `"三" + 1` 会报 E0301 并提示显式转换。查错误码见 [ERRORS.md](ERRORS.md)。
 

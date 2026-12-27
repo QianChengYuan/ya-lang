@@ -3,7 +3,7 @@
 命令一览（规划见 docs/PLAN.md 5.1）：
 
     ya run [文件]     编译并运行（省略文件时运行当前项目入口）（v0.1 / v0.5 项目模式）
-    ya check [文件]   只做类型检查，不运行（v0.2 / v0.5 项目模式）
+    ya check [文件]   只做类型检查，不运行（v0.2 / v0.5 项目模式；--json 输出机器可读诊断）
     ya build [文件]   产出发布物：.mjs 与可直接在浏览器打开的 .html（v0.5）
     ya new 项目名     生成项目骨架：ya.toml、src/main.ya、tests/ya/main_test.ya（v0.5）
     ya fmt            统一代码风格（v0.3）
@@ -49,6 +49,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_check = sub.add_parser("check", help="只做类型检查，不运行")
     p_check.add_argument("file", nargs="?", help="要检查的 .ya 文件（省略时检查当前项目入口）")
+    p_check.add_argument("--json", action="store_true",
+                         help="把诊断以 JSON 打到标准输出（机器可读，退出码不变）")
 
     p_build = sub.add_parser("build", help="产出 .mjs 与浏览器命令行式交互页 .html")
     p_build.add_argument("file", nargs="?", help="要构建的 .ya 文件（省略时构建当前项目入口）")
@@ -87,67 +89,128 @@ def _print_project_error(err: ProjectError) -> None:
     print(err.render(), file=sys.stderr)
 
 
-def _load_entry(filename: str, project: Project | None = None):
+# ---- 诊断输出通道：默认打印四段式文本，--json 时收集成结构化数据 ----
+
+class _TextReporter:
+    """把命令行级错误与编译诊断按原有四段式文本打到标准错误。"""
+
+    def cli_error(self, code: str, message: str, hint: str = "") -> None:
+        print(f"错误[{code}]  {message}", file=sys.stderr)
+        if hint:
+            print(f"  提示：{hint}", file=sys.stderr)
+
+    def compile_error(self, err: CompileError | RuntimeFault, path: str, source: str) -> None:
+        _print_error(err, path, source)
+
+
+class _JsonReporter:
+    """收集诊断，供 `ya check --json` 输出（不向标准错误写任何内容）。"""
+
+    def __init__(self) -> None:
+        self.diagnostics: list[dict] = []
+
+    def cli_error(self, code: str, message: str, hint: str = "") -> None:
+        self.diagnostics.append({
+            "code": code,
+            "severity": "error",
+            "message": message,
+            "hint": hint,
+            "path": "",
+            "line": 0,
+            "column": 0,
+            "length": 0,
+            "related": [],
+        })
+
+    def compile_error(self, err: CompileError | RuntimeFault, path: str, source: str) -> None:
+        for diag in err.diagnostics:
+            self.diagnostics.append(_diagnostic_to_json(diag, path))
+
+
+def _diagnostic_to_json(diag, path: str) -> dict:
+    """把一条 Diagnostic 转成机器可读的字典（位置用 1 起始的行/列/长度）。"""
+    shown_path = diag.path or path
+    return {
+        "code": diag.code,
+        "severity": "error",
+        "message": diag.message,
+        "hint": diag.hint,
+        "path": shown_path,
+        "line": diag.span.line,
+        "column": diag.span.column,
+        "length": diag.span.length,
+        "related": [
+            {
+                "label": rel.label,
+                "path": rel.path or shown_path,
+                "line": rel.span.line,
+                "column": rel.span.column,
+                "length": rel.span.length,
+            }
+            for rel in diag.related
+        ],
+    }
+
+
+def _load_entry(filename: str, project: Project | None = None,
+                reporter: _TextReporter | _JsonReporter | None = None):
     """读取入口文件；文件不存在或编码不对时给出与 v0.1 一致的提示。"""
+    reporter = reporter or _TextReporter()
     path = Path(filename)
     if not path.is_file():
-        print(f"错误[E0001]  找不到文件：{filename}", file=sys.stderr)
-        print("  提示：确认文件路径写对了，并且文件确实存在。", file=sys.stderr)
+        reporter.cli_error("E0001", f"找不到文件：{filename}", "确认文件路径写对了，并且文件确实存在。")
         return None, None, None
     try:
         source = path.read_text(encoding="utf-8")
     except UnicodeDecodeError:
-        print(f"错误[E0002]  文件 {filename} 不是 UTF-8 编码，读不出来", file=sys.stderr)
-        print("  提示：芽语言源码统一使用 UTF-8 编码，请把文件另存为 UTF-8。", file=sys.stderr)
+        reporter.cli_error("E0002", f"文件 {filename} 不是 UTF-8 编码，读不出来",
+                           "芽语言源码统一使用 UTF-8 编码，请把文件另存为 UTF-8。")
         return None, None, None
     try:
         module = compile_entry(path, project=project)
     except CompileError as err:
-        _print_error(err, path.name, source)
+        reporter.compile_error(err, path.name, source)
         return None, None, None
     return path, source, module
 
 
-def _resolve_entry(filename: str | None, command: str) -> tuple[str, Project | None] | None:
+def _resolve_entry(filename: str | None, command: str,
+                   reporter: _TextReporter | _JsonReporter | None = None) -> tuple[str, Project | None] | None:
     """确定入口文件：显式文件优先，否则读取当前目录所在的 ya.toml 项目。"""
+    reporter = reporter or _TextReporter()
     if filename is not None:
         path = Path(filename)
         if not path.is_file():
-            print(f"错误[E0001]  找不到文件：{filename}", file=sys.stderr)
-            print("  提示：确认文件路径写对了，并且文件确实存在。", file=sys.stderr)
+            reporter.cli_error("E0001", f"找不到文件：{filename}", "确认文件路径写对了，并且文件确实存在。")
             return None
         try:
             project = find_project(path.resolve().parent)
         except ProjectError as err:
-            _print_project_error(err)
+            reporter.cli_error(err.code, err.message, err.hint)
             return None
         return filename, project
     try:
         project = find_project(Path.cwd())
     except ProjectError as err:
-        _print_project_error(err)
+        reporter.cli_error(err.code, err.message, err.hint)
         return None
     if project is None:
-        print(
-            f"错误[E0003]  {command} 需要指定 .ya 文件，或者在一个有 ya.toml 的项目目录里运行",
-            file=sys.stderr,
-        )
-        print(
-            f"  提示：写成 ya {command} <文件>，或先用 ya new 项目名 生成项目骨架。",
-            file=sys.stderr,
+        reporter.cli_error(
+            "E0003",
+            f"{command} 需要指定 .ya 文件，或者在一个有 ya.toml 的项目目录里运行",
+            f"写成 ya {command} <文件>，或先用 ya new 项目名 生成项目骨架。",
         )
         return None
     if not project.entry.is_file():
-        print(f"错误[E0001]  找不到项目入口文件：{project.entry}", file=sys.stderr)
-        print(
-            f"  提示：检查 {project.toml_path.name} 里的 entry 字段，确认文件确实存在。",
-            file=sys.stderr,
-        )
+        reporter.cli_error("E0001", f"找不到项目入口文件：{project.entry}",
+                           f"检查 {project.toml_path.name} 里的 entry 字段，确认文件确实存在。")
         return None
     return str(project.entry), project
 
 
-def check_file(filename: str | None = None) -> int:
+def check_file(filename: str | None = None, as_json: bool = False) -> int:
+    if as_json:
+        return _check_file_json(filename)
     resolved = _resolve_entry(filename, "check")
     if resolved is None:
         return 1
@@ -157,6 +220,29 @@ def check_file(filename: str | None = None) -> int:
         return 1
     print(f"检查通过：{path.name}")
     return 0
+
+
+def _check_file_json(filename: str | None = None) -> int:
+    """`ya check --json`：把诊断以单个 JSON 对象打到标准输出，退出码与文本模式一致。"""
+    import json
+
+    reporter = _JsonReporter()
+    entry = ""
+    ok = False
+    resolved = _resolve_entry(filename, "check", reporter)
+    if resolved is not None:
+        entry, project = resolved
+        _path, _source, module = _load_entry(entry, project=project, reporter=reporter)
+        ok = module is not None
+    payload = {
+        "version": __version__,
+        "ok": ok,
+        "file": entry,
+        "error_count": len(reporter.diagnostics),
+        "diagnostics": reporter.diagnostics,
+    }
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+    return 0 if ok else 1
 
 
 def run_file(filename: str | None = None,
@@ -441,7 +527,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "test":
         return test_path(args.path)
     if args.command == "check":
-        return check_file(args.file)
+        return check_file(args.file, as_json=args.json)
     if args.command == "build":
         return build_file(args.file, args.out)
     if args.command == "new":

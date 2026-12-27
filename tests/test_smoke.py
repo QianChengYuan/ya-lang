@@ -35,7 +35,7 @@ class CliSmokeTest(unittest.TestCase):
     def test_version(self) -> None:
         result = _run("--version")
         self.assertEqual(result.returncode, 0)
-        self.assertIn("ya 0.4.0", result.stdout)
+        self.assertIn("ya 0.5.0", result.stdout)
 
     def test_help(self) -> None:
         result = _run("--help")
@@ -78,11 +78,11 @@ class CliSmokeTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("测试通过：1 / 1", result.stdout)
 
-    def test_other_commands_are_stubbed(self) -> None:
+    def test_build_without_file_needs_project(self) -> None:
         result = _run("build")
-        self.assertEqual(result.returncode, 3)
-        self.assertIn("尚未实现", result.stderr)
-        self.assertIn("v0.5", result.stderr)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("错误[E0003]", result.stderr)
+        self.assertIn("ya new", result.stderr)
 
     def test_missing_file_is_friendly(self) -> None:
         result = _run("run", "examples/no_such_file.ya")
@@ -102,7 +102,8 @@ class LayoutSmokeTest(unittest.TestCase):
     def test_modules_importable(self) -> None:
         code = (
             "import ya, ya.cli, ya.diagnostics, ya.lex, ya.parse, "
-            "ya.resolve, ya.check, ya.lower, ya.eval, ya.types, ya.modules"
+            "ya.resolve, ya.check, ya.lower, ya.eval, ya.types, ya.modules, "
+            "ya.js, ya.project"
         )
         env = dict(os.environ)
         env["PYTHONPATH"] = str(SRC) + os.pathsep + env.get("PYTHONPATH", "")

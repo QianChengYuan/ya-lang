@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""芽语言文档网站生成器（v0.4）。
+"""芽语言文档网站生成器（v0.5）。
 
 用法：
     python tools/build_site.py [--out site]
@@ -326,7 +326,7 @@ def _home_body(version: str) -> str:
   </div>
   <div class="card">
     <h3>小内核、大标准库</h3>
-    <p>函数与数据是核心，六个标准库模块覆盖文本、列表、映射、数学、输入输出与测试；还有 <code>ya fmt</code>、<code>ya test</code> 与交互式 <code>ya repl</code>。</p>
+    <p>函数与数据是核心，六个标准库模块覆盖文本、列表、映射、数学、输入输出与测试；还有 <code>ya fmt</code>、<code>ya test</code>、<code>ya repl</code>，以及把程序编译成网页小工具的 <code>ya build</code>。</p>
   </div>
 </section>
 
@@ -336,7 +336,9 @@ def _home_body(version: str) -> str:
     print("你好，世界！")
 }}</code></pre></div>
   <div class="code-block"><div class="code-lang">bash</div><pre><code class="language-bash">PYTHONPATH=src python -m ya run examples/01_hello.ya
-PYTHONPATH=src python -m ya repl</code></pre></div>
+PYTHONPATH=src python -m ya repl
+PYTHONPATH=src python -m ya new hello-web   # 生成项目骨架
+PYTHONPATH=src python -m ya build examples/12_tip_calc.ya  # 生成浏览器小工具</code></pre></div>
   <p>入门后可以看看 <a href="spec.html">语言规范</a> 与 <a href="errors.html">错误码手册</a>；想了解项目下一步要去哪里，读 <a href="plan.html">开发方案</a>。</p>
 </section>
 
@@ -346,7 +348,7 @@ PYTHONPATH=src python -m ya repl</code></pre></div>
     <a class="doc-card" href="getting-started.html">
       <span class="doc-tag">教程</span>
       <h3>半小时入门</h3>
-      <p>从装好编译器到写出第一个能交互的小程序，7 个步骤全部可直接运行。</p>
+      <p>从装好编译器到写出第一个能交互的小程序，再到发布浏览器小工具，9 个步骤全部可直接运行。</p>
     </a>
     <a class="doc-card" href="spec.html">
       <span class="doc-tag">规范</span>

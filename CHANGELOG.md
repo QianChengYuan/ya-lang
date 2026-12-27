@@ -2,6 +2,28 @@
 
 本文件只记录「每个版本做了什么」，格式参照 Keep a Changelog 的简化版。
 
+## v0.5 —— 成苗（2026-12-27）
+
+**目标**：把程序交付给别人。不装芽语言编译器，也能用浏览器打开由 `.ya` 编译来的小工具；有项目骨架、发布物与依赖雏形。
+
+新增：
+
+- JavaScript 后端 `src/ya/js.py`：把入口与全部依赖模块编译成独立 ES Module（`.mjs`），可直接用 Node 运行，也可内联进 HTML 在浏览器中双击打开
+- 后端语义与求值器对齐：Int 用 BigInt 并做 64 位溢出检查，除零、取余、文本转数字失败、下标越界、断言失败等运行时错误沿用同一套 E07xx 错误码与四段式中文报错（测试逐字比对）；列表/枚举/记录的结构相等、文本按 Unicode 码点处理、`and`/`or` 短路、`return` 提前返回均保持一致
+- `ya build [文件] [-o 输出.mjs]`：默认生成 `dist/<包名或文件名>.mjs` 与同名 `.html`（HTML 把 JS 内联为 `<script type="module">`，浏览器里 `print` 输出到页面、`input()` 使用 `prompt()`；Node 里 `input()` 读标准输入、`read_file`/`write_file` 用 `node:fs`）
+- `ya new 项目名`：生成 `ya.toml`、`src/main.ya`、`tests/ya/main_test.ya`；项目名非法或目录已存在报 E0005
+- 项目配置 `ya.toml`（标准库 `tomllib` 解析）：`[package]` 的 `name`/`display`/`version`/`entry`；`ya run`/`ya check`/`ya build` 省略文件时从当前目录向上查找 `ya.toml` 并编译项目入口
+- 依赖管理雏形：`[dependencies]` 支持 `{ path = "../包", version = "..." }` 本地路径依赖与本地芽圃目录（环境变量 `YA_NURSERY`，默认 `~/.ya/nursery/`）精确版本依赖；`use 包名` 加载依赖 `src/包名.ya`，`use 包名.模块` 加载 `src/模块.ya`；依赖名/版本不一致或找不到报 E0004
+- 新增命令行错误码 E0003「项目配置错误」、E0004「依赖解析失败」、E0005「`ya new` 目标不可用」；`ya test` 改为按当前工作目录运行测试
+- 新增 `examples/12_tip_calc.ya`（可构建成浏览器小工具）、`tests/test_v05.py`（JS 后端输出与错误逐字比对、HTML 结构、`ya new`/`ya build`、项目模式与依赖）、`docs/SCOPE_v0.5.md`；CI 与文档同步，版本号升至 0.5.0
+
+已验证：
+
+- `PYTHONPATH=src python -m unittest discover -s tests -v` 全绿（50 项，含 v0.5 后端逐字比对与项目/依赖测试）
+- `PYTHONPATH=src python -m ya fmt --check examples stdlib tests/ya` 全绿（19 个文件）；`ya test` 通过 1 / 1；全部 `examples/*.ya` 与 `stdlib/*.ya` 检查通过
+- `ya new` → `ya run` / `ya check` / `ya test` / `ya build` → `node dist/<name>.mjs` 全流程通过；HTML 页面包含内联模块脚本并可独立打开
+- `python tools/build_site.py` 生成 `site/`（首页 + 4 篇文档 + 样式表）
+
 ## v0.4 —— 抽枝（2026-12-27）
 
 **目标**：用起来更顺手，文档拿得出手。在终端里逐行试语言，在浏览器里读三件套。

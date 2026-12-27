@@ -14,7 +14,7 @@ $env:PYTHONPATH = "src"; python -m ya --version
 PYTHONPATH=src python -m ya --version
 ```
 
-看到 `ya 0.4.0` 就成功了。也可以执行一次 `pip install -e .`，之后直接用 `ya` 命令。
+看到 `ya 0.5.0` 就成功了。也可以执行一次 `pip install -e .`，之后直接用 `ya` 命令。
 
 新建 `hello.ya`：
 
@@ -209,10 +209,50 @@ ya> :quit
 
 REPL 会记住你定义过的变量、函数、类型和 `use` 导入，函数里也能读写会话顶层的变量。输入出错只打印四段式报错，不会退出会话；多行输入会自动等待续行。输入 `:help` 可以查看 `:vars`、`:reset`、`:quit` 等命令。
 
+## 第 9 步：做成项目并发布到浏览器（3 分钟）
+
+一个完整的芽语言项目用 `ya.toml` 描述入口、版本和依赖。用 `ya new` 直接生成骨架：
+
+```bash
+PYTHONPATH=src python -m ya new hello-web
+cd hello-web
+PYTHONPATH=../src python -m ya run      # 运行项目入口 src/main.ya
+PYTHONPATH=../src python -m ya test     # 运行 tests/ya 下的断言测试
+PYTHONPATH=../src python -m ya build    # 生成 dist/hello-web.mjs 与 dist/hello-web.html
+```
+
+`ya build` 会把 `.ya` 编译成一个独立的 JavaScript 模块（`.mjs`）和一份 HTML 页面：
+
+- 在命令行里运行：`node dist/hello-web.mjs`
+- 在浏览器里运行：双击打开 `dist/hello-web.html`，不需要安装芽语言编译器，也不需要本地服务器
+
+下面这段小费计算器可以直接构建成网页小工具（仓库里完整文件是 `examples/12_tip_calc.ya`）：
+
+```ya
+fn main() {
+    print("请输入消费金额（元）：")
+    let amount = input().to_float()
+    print("请输入小费百分比（如 15）：")
+    let percent = input().to_int()
+    let tip = amount * percent.to_float() / 100.0
+    print("小费：{tip.to_string()} 元")
+    print("合计：{(amount + tip).to_string()} 元")
+}
+```
+
+在浏览器里 `input()` 会弹出输入框，`print` 输出到页面上。做项目时还可以在 `ya.toml` 里写依赖：
+
+```toml
+[dependencies]
+tools = { path = "../tools" }      # 本地包；也可以写成 tools = "0.1.0" 从本地芽圃目录查找
+```
+
+依赖包 `tools` 把源码放在 `src/` 下，入口项目里写 `use tools`（加载 `src/tools.ya`）或 `use tools.extra`（加载 `src/extra.ya`）。当前版本只支持精确版本匹配，远程芽圃与版本范围会在后续版本补齐。
+
 ## 接下来
 
 - 想看完整语言规则：[SPEC.md](SPEC.md)
 - 想查所有错误码：[ERRORS.md](ERRORS.md)
-- 想看真实项目示例：仓库里的 `examples/11_wordbook.ya`（交互式单词本）
-- 想参与开发：[PLAN.md](PLAN.md)；当前阶段的范围与实现笔记在仓库的 `docs/SCOPE_v0.4.md`
+- 想看真实项目示例：仓库里的 `examples/11_wordbook.ya`（交互式单词本）和 `examples/12_tip_calc.ya`（网页小工具）
+- 想参与开发：[PLAN.md](PLAN.md)；当前阶段的范围与实现笔记在仓库的 `docs/SCOPE_v0.5.md`
 - 想离线看文档网站：在仓库根目录运行 `python tools/build_site.py`，再用 `python -m http.server 8000 -d site` 预览

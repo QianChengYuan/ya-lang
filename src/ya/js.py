@@ -1,0 +1,914 @@
+"""阶段 6：后端——JavaScript 代码生成（v0.5）。
+
+输入：通过名称解析与类型检查的入口模块（含递归导入的模块）
+输出：一个独立的 ES Module（`.mjs`）源码，可直接用 Node 运行，
+      也可以内联进 HTML 页面在浏览器里打开。
+
+设计要点（对应 docs/PLAN.md 4.2 与 docs/SCOPE_v0.5.md）：
+- Int 用 BigInt 表示，带 64 位范围检查，溢出、除零等运行时错误与求值器一致；
+- 所有变量与函数都改名为 `$v1` / `$f1`，避免中文标识符、JS 保留字与作用域冲突；
+- `return` 编译为抛出 `__Return` 对象，由函数体 catch，这样表达式里的代码块
+  可以用箭头函数 IIFE 实现而不破坏提前返回的语义；
+- 运行时错误沿用四段式中文报错，源码片段内嵌在生成文件里；
+- 浏览器里 `print` 输出到页面上的 `<pre id="ya-output">`，`input()` 使用 `prompt`。
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from . import nodes as N
+from .diagnostics import CompileError, Diagnostic, Span
+from .modules import Module
+
+INT_MIN = -(2 ** 63)
+INT_MAX = 2 ** 63 - 1
+
+_RUNTIME = r'''// 由芽语言（Ya）编译器生成的 JavaScript 运行时（v0.5）
+const __INT_MIN = -(2n ** 63n);
+const __INT_MAX = 2n ** 63n - 1n;
+const __SOURCES = /*__SOURCES__*/{};
+const __isNode = typeof process !== "undefined" && !!(process.versions && process.versions.node);
+const __fs = __isNode ? await import("node:fs") : null;
+
+class __YaFault extends Error {
+  constructor(diag) { super(diag.msg); this.diag = diag; }
+}
+class __Return {
+  constructor(value) { this.__yaReturn = true; this.value = value; }
+}
+
+function __width(s) {
+  let w = 0;
+  for (const ch of s) {
+    const cp = ch.codePointAt(0);
+    const wide = cp >= 0x1100 && (
+      cp <= 0x115f || cp === 0x2329 || cp === 0x232a ||
+      (cp >= 0x2e80 && cp <= 0xa4cf && cp !== 0x303f) ||
+      (cp >= 0xac00 && cp <= 0xd7a3) ||
+      (cp >= 0xf900 && cp <= 0xfaff) ||
+      (cp >= 0xfe10 && cp <= 0xfe19) ||
+      (cp >= 0xfe30 && cp <= 0xfe6f) ||
+      (cp >= 0xff00 && cp <= 0xff60) ||
+      (cp >= 0xffe0 && cp <= 0xffe6) ||
+      (cp >= 0x20000 && cp <= 0x2fffd)
+    );
+    w += wide ? 2 : 1;
+  }
+  return w;
+}
+
+function __renderFault(d) {
+  const src = __SOURCES[d.p] || "";
+  const lines = src.split(/\r?\n/);
+  const lineNo = d.l || 1;
+  const col = d.c || 1;
+  const len = Math.max(1, d.n || 1);
+  const text = (lineNo >= 1 && lineNo <= lines.length) ? lines[lineNo - 1] : "";
+  const chars = Array.from(text);
+  const before = chars.slice(0, Math.max(0, col - 1)).join("");
+  const frag = chars.slice(Math.max(0, col - 1), Math.max(0, col - 1) + len).join("");
+  const gutter = Math.max(2, String(lineNo).length);
+  let out = `错误[${d.code}]  ${d.p}:${d.l}:${d.c}\n`;
+  out += `  ${String(lineNo).padStart(gutter)} | ${text}\n`;
+  out += `  ${" ".repeat(gutter)} | ${" ".repeat(__width(before))}${"^".repeat(Math.max(1, __width(frag)))} ${d.msg}`;
+  if (d.hint) out += `\n\n  提示：${d.hint}`;
+  return out;
+}
+
+function __fault(code, message, hint, site) {
+  throw new __YaFault({
+    code, msg: message, hint,
+    p: site[0], l: site[1], c: site[2], n: site[3],
+  });
+}
+
+let __outEl = null;
+function __emit(line, isErr) {
+  if (__isNode) {
+    if (isErr) process.stderr.write(line + "\n");
+    else process.stdout.write(line + "\n");
+    return;
+  }
+  if (typeof document !== "undefined") {
+    if (!__outEl) __outEl = document.getElementById("ya-output");
+    if (__outEl) {
+      __outEl.textContent += line + "\n";
+      return;
+    }
+  }
+  if (typeof console !== "undefined") {
+    if (isErr) console.error(line);
+    else console.log(line);
+  }
+}
+
+function __toText(v, quote) {
+  if (v === undefined || v === null) return "无返回值";
+  if (typeof v === "boolean") return v ? "true" : "false";
+  if (typeof v === "bigint") return v.toString();
+  if (typeof v === "number") {
+    if (Number.isInteger(v) && Math.abs(v) < 1e16) return v.toFixed(1);
+    return String(v);
+  }
+  if (typeof v === "string") return quote ? `"${v}"` : v;
+  if (Array.isArray(v)) {
+    return "[" + v.map((x) => __toText(x, true)).join(", ") + "]";
+  }
+  if (v && v.__e === true) {
+    if (!v.__f.length) return v.__v;
+    return `${v.__v}(${v.__f.map((x) => __toText(x, true)).join(", ")})`;
+  }
+  if (v && v.__r === true) {
+    const keys = Object.keys(v.__f);
+    return `${v.__t}(${keys.map((k) => `${k}: ${__toText(v.__f[k], true)}`).join(", ")})`;
+  }
+  return String(v);
+}
+
+function __eq(a, b) {
+  if (a === b) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((x, i) => __eq(x, b[i]));
+  }
+  if (a && b && typeof a === "object" && typeof b === "object") {
+    if (a.__e === true && b.__e === true) {
+      return a.__t === b.__t && a.__v === b.__v && __eq(a.__f, b.__f);
+    }
+    if (a.__r === true && b.__r === true) {
+      if (a.__t !== b.__t) return false;
+      const ka = Object.keys(a.__f), kb = Object.keys(b.__f);
+      if (ka.length !== kb.length) return false;
+      return ka.every((k) => Object.prototype.hasOwnProperty.call(b.__f, k) && __eq(a.__f[k], b.__f[k]));
+    }
+  }
+  return false;
+}
+
+function __enum(t, v, f) { return { __e: true, __t: t, __v: v, __f: f }; }
+function __record(t, f) { return { __r: true, __t: t, __f: f }; }
+function __ok(v) { return __enum("Result", "Ok", [v]); }
+function __err(e) { return __enum("Result", "Err", [e]); }
+
+function __ck(n, what, site) {
+  if (n < __INT_MIN || n > __INT_MAX) {
+    __fault("E0702", `整数运算溢出：${what}的结果超出了 Int 的范围`,
+      "Int 是 64 位有符号整数（约 -9.2e18 到 9.2e18）；缩小数值，或者改用 Float（小数）。", site);
+  }
+  return n;
+}
+function __iadd(a, b, site) { return __ck(a + b, "加法", site); }
+function __isub(a, b, site) { return __ck(a - b, "减法", site); }
+function __imul(a, b, site) { return __ck(a * b, "乘法", site); }
+function __ineg(a, site) {
+  if (a === __INT_MIN) {
+    __fault("E0702", "整数运算溢出：取负的结果超出了 Int 的范围",
+      "Int 是 64 位有符号整数（约 -9.2e18 到 9.2e18）；缩小数值，或者改用 Float（小数）。", site);
+  }
+  return -a;
+}
+function __idiv(a, b, site) {
+  if (b === 0n) {
+    __fault("E0701", "除数不能为 0",
+      "在做除法前先检查除数是不是 0，例如用 if b == 0 { ... } 单独处理。", site);
+  }
+  return __ck(a / b, "除法", site);
+}
+function __imod(a, b, site) {
+  if (b === 0n) {
+    __fault("E0701", "除数不能为 0，取余也一样", "做取余前先检查除数是不是 0。", site);
+  }
+  return a % b;
+}
+function __fdiv(a, b, site) {
+  if (b === 0) {
+    __fault("E0701", "除数不能为 0",
+      "在做除法前先检查除数是不是 0，例如用 if b == 0 { ... } 单独处理。", site);
+  }
+  return a / b;
+}
+
+let __depth = 0;
+function __call(fn, site, args) {
+  __depth++;
+  if (__depth > 1000) {
+    __depth--;
+    __fault("E0702", "函数调用的层数太深了（超过 1000 层），可能是无限递归",
+      "检查递归函数有没有写出会结束的条件。", site);
+  }
+  try { return fn(...args); } finally { __depth--; }
+}
+
+function __print(args) {
+  __emit(args.map((v) => __toText(v, false)).join(" "), false);
+  return undefined;
+}
+
+let __inputCache = null;
+function __input(site) {
+  const eofHint = "确认运行时提供了足够的输入，或者用重定向把输入文件传给 ya run。";
+  if (__isNode) {
+    if (__inputCache === null) {
+      let raw = "";
+      try { raw = __fs.readFileSync(0, "utf8"); } catch (e) { raw = ""; }
+      if (raw === "") __inputCache = [];
+      else {
+        const lines = raw.split(/\r?\n/);
+        if (raw.endsWith("\n")) lines.pop();
+        __inputCache = lines;
+      }
+    }
+    const line = __inputCache.shift();
+    if (line === undefined) {
+      __fault("E0704", "程序在等待输入，但输入已经结束了", eofHint, site);
+    }
+    return line;
+  }
+  let value = null;
+  if (typeof globalThis.prompt === "function") value = globalThis.prompt("请输入：");
+  if (value === null) {
+    __fault("E0704", "程序在等待输入，但输入已经结束了", eofHint, site);
+  }
+  return String(value);
+}
+
+function __readFile(path) {
+  if (!__isNode) return __err("浏览器里不能直接读写本地文件");
+  try {
+    if (!__fs.existsSync(path) || !__fs.statSync(path).isFile()) return __err(`找不到文件：${path}`);
+    return __ok(__fs.readFileSync(path, "utf8"));
+  } catch (e) {
+    const msg = e && e.message ? e.message : String(e);
+    return __err(`读文件失败：${msg}`);
+  }
+}
+function __writeFile(path, content) {
+  if (!__isNode) return __err("浏览器里不能直接读写本地文件");
+  try {
+    __fs.writeFileSync(path, content, "utf8");
+    return __ok(true);
+  } catch (e) {
+    const msg = e && e.message ? e.message : String(e);
+    return __err(`写文件失败：${msg}`);
+  }
+}
+function __random() { return Math.random(); }
+function __abort(message, site) {
+  __fault("E0706", `断言失败：${message}`,
+    "检查断言条件或输入数据；assert_* 失败说明程序没有满足预期。", site);
+}
+
+function __strChars(s) { return Array.from(s); }
+function __strLen(s) { return BigInt(__strChars(s).length); }
+function __strAt(s, i, site) {
+  const cs = __strChars(s);
+  if (i < 0n || i >= BigInt(cs.length)) {
+    __fault("E0707", `文本下标 ${i} 越界了，文本一共有 ${cs.length} 个字符（下标 0 到 ${cs.length - 1}）`,
+      "检查下标范围，或用 len() 先确认文本长度。", site);
+  }
+  return cs[Number(i)];
+}
+function __strSlice(s, start, end, site) {
+  const cs = __strChars(s);
+  if (start < 0n || end > BigInt(cs.length) || start > end) {
+    __fault("E0707", `文本截取范围 ${start}..${end} 超出了长度 ${cs.length} 的文本`,
+      "确保 0 <= 起点 <= 终点 <= 文本.len()。", site);
+  }
+  return cs.slice(Number(start), Number(end)).join("");
+}
+function __strFind(s, target) {
+  const cs = __strChars(s);
+  const sub = __strChars(target);
+  if (sub.length === 0) return __enum("Option", "Some", [0n]);
+  for (let i = 0; i + sub.length <= cs.length; i++) {
+    let ok = true;
+    for (let j = 0; j < sub.length; j++) {
+      if (cs[i + j] !== sub[j]) { ok = false; break; }
+    }
+    if (ok) return __enum("Option", "Some", [BigInt(i)]);
+  }
+  return __enum("Option", "None", []);
+}
+function __strContains(a, b) { return a.includes(b); }
+function __strStartsWith(a, b) { return a.startsWith(b); }
+function __strEndsWith(a, b) { return a.endsWith(b); }
+function __strReplace(s, from, to) {
+  if (from === "") {
+    const cs = __strChars(s);
+    if (cs.length === 0) return to;
+    return to + cs.join(to) + to;
+  }
+  return s.split(from).join(to);
+}
+function __strSplit(s, sep, site) {
+  if (sep === "") {
+    __fault("E0707", "切分文本时分隔符不能是空文本",
+      '写一个非空分隔符，例如 "a,b".split(",")。', site);
+  }
+  return s.split(sep);
+}
+function __strTrim(s) { return s.trim(); }
+function __strCmp(a, b) {
+  const ca = __strChars(a), cb = __strChars(b);
+  const n = Math.min(ca.length, cb.length);
+  for (let i = 0; i < n; i++) {
+    const x = ca[i].codePointAt(0), y = cb[i].codePointAt(0);
+    if (x !== y) return x < y ? -1 : 1;
+  }
+  return ca.length === cb.length ? 0 : (ca.length < cb.length ? -1 : 1);
+}
+function __strToInt(s, site) {
+  const text = s.trim();
+  const sign = text.startsWith("-") ? -1n : 1n;
+  const body = (text.startsWith("+") || text.startsWith("-")) ? text.slice(1) : text;
+  if (body.length === 0 || !/^[0-9]+$/.test(body)) {
+    __fault("E0703", `没法把文本「${s}」转成整数 Int`,
+      '确认文本里写的是一个整数，例如 "42".to_int()；带小数点或字母都转不了。', site);
+  }
+  const value = sign * BigInt(body);
+  if (value < __INT_MIN || value > __INT_MAX) {
+    __fault("E0703", `文本「${s}」超出了 Int 的范围`, "Int 是 64 位有符号整数，换一个小一点的数。", site);
+  }
+  return value;
+}
+function __strToFloat(s, site) {
+  const text = s.trim();
+  if (!/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(text)) {
+    __fault("E0703", `没法把文本「${s}」转成小数 Float`,
+      '确认文本里写的是一个数，例如 "3.14".to_float()；空文本和带字母的文本都转不了。', site);
+  }
+  return Number(text);
+}
+function __intToFloat(n) { return Number(n); }
+function __floatToInt(x) { return BigInt(Math.trunc(x)); }
+
+function __listLen(a) { return BigInt(a.length); }
+function __listGet(a, i, site) {
+  if (i < 0n || i >= BigInt(a.length)) {
+    __fault("E0705", `列表下标 ${i} 越界了，列表一共有 ${a.length} 个元素（下标 0 到 ${a.length - 1}）`,
+      "检查下标范围，或用 len() 先确认列表长度。", site);
+  }
+  return a[Number(i)];
+}
+function __listPush(a, v) { a.push(v); return undefined; }
+function __field(rec, name, site) {
+  if (rec && rec.__r === true && Object.prototype.hasOwnProperty.call(rec.__f, name)) {
+    return rec.__f[name];
+  }
+  __fault("E0311", `这个值上没有字段「${name}」`, "检查记录类型里声明了哪些字段。", site);
+}
+'''
+
+
+def _collect_modules(entry: Module) -> list[Module]:
+    order: list[Module] = []
+    seen: set[int] = set()
+
+    def visit(m: Module) -> None:
+        if id(m) in seen:
+            return
+        seen.add(id(m))
+        for imp in m.imports.values():
+            visit(imp)
+        order.append(m)
+
+    visit(entry)
+    return order
+
+
+def _js_str(text: str) -> str:
+    """把文本编码为安全的 JavaScript 字符串字面量（避免提前闭合 HTML 的 script）。"""
+    return json.dumps(text, ensure_ascii=False).replace("</", "<\\/")
+
+
+def _validate_entry(entry: Module) -> None:
+    main_sym = entry.functions.get("main")
+    if main_sym is None:
+        raise CompileError([Diagnostic(
+            "E0401", "程序里找不到入口函数 main",
+            Span(1, 1, 1),
+            "在文件里写一个 fn main() { ... }，程序会从这里开始运行。",
+        )])
+    if len(main_sym.decl.params) != 0:
+        raise CompileError([Diagnostic(
+            "E0302", f"入口函数 main 不能有参数，这里却写了 {len(main_sym.decl.params)} 个",
+            main_sym.span,
+            "把 main 写成 fn main() { ... } 的形式；需要读输入可以用 input()。",
+        )])
+
+
+class _JsEmitter:
+    def __init__(self, entry: Module) -> None:
+        self.entry = entry
+        self.modules = _collect_modules(entry)
+        self.sym_names: dict[int, str] = {}
+        self.fn_names: dict[int, str] = {}
+        self.next_var = 0
+        self.next_fn = 0
+        self.next_tmp = 0
+        self._fn_counter = 0
+        for m in self.modules:
+            for item in m.program.items:
+                if isinstance(item, N.FnDecl):
+                    self.fn_name(item.sym)
+
+    # ---- 名字与位置 ----
+
+    def fn_name(self, sym: Any) -> str:
+        key = id(sym)
+        if key not in self.fn_names:
+            self.next_fn += 1
+            self.fn_names[key] = f"$f{self.next_fn}"
+        return self.fn_names[key]
+
+    def var_name(self, sym: Any) -> str:
+        key = id(sym)
+        if key not in self.sym_names:
+            self.next_var += 1
+            self.sym_names[key] = f"$v{self.next_var}"
+        return self.sym_names[key]
+
+    def tmp(self, label: str = "t") -> str:
+        self.next_tmp += 1
+        return f"$_{label}{self.next_tmp}"
+
+    @staticmethod
+    def _site(node: Any, span: Span | None = None) -> str:
+        span = span or node.span
+        mod = getattr(node, "module", None)
+        path = getattr(mod, "display", "")
+        return "[" + ",".join([
+            _js_str(path), str(span.line), str(span.column), str(max(1, span.length)),
+        ]) + "]"
+
+    # ---- 顶层 ----
+
+    def emit(self) -> str:
+        sources: dict[str, str] = {}
+        for m in self.modules:
+            sources[m.display] = m.source
+        chunk: list[str] = []
+        for m in self.modules:
+            for item in m.program.items:
+                if isinstance(item, N.FnDecl):
+                    chunk.extend(self.fn(item))
+        main_sym = self.entry.functions["main"]
+        main_name = self.fn_name(main_sym)
+        entry_site = "[" + ",".join([_js_str(self.entry.display), "1", "1", "1"]) + "]"
+        chunk.extend([
+            "",
+            "try {",
+            f"  __call({main_name}, {entry_site}, []);",
+            "} catch (e) {",
+            "  if (e instanceof __YaFault) {",
+            "    __emit(__renderFault(e.diag), true);",
+            "    if (__isNode) process.exitCode = 1;",
+            "  } else {",
+            "    throw e;",
+            "  }",
+            "}",
+        ])
+        sources_js = json.dumps(sources, ensure_ascii=False).replace("</", "<\\/")
+        runtime = _RUNTIME.replace("/*__SOURCES__*/{}", sources_js)
+        return runtime + "\n" + "\n".join(chunk) + "\n"
+
+    # ---- 声明 ----
+
+    def fn(self, fn: N.FnDecl) -> list[str]:
+        name = self.fn_name(fn.sym)
+        params = ", ".join(self.var_name(p.sym) for p in fn.params)
+        lines = [
+            "",
+            f"function {name}({params}) {{",
+            "  try {",
+        ]
+        lines.extend(self.block_value(fn.body, 4))
+        lines.extend([
+            "  } catch (e) {",
+            "    if (e && e.__yaReturn === true) return e.value;",
+            "    throw e;",
+            "  }",
+            "}",
+        ])
+        return lines
+
+    # ---- 语句与块 ----
+
+    def block_value(self, block: N.Block, indent: int) -> list[str]:
+        """把块编译为带返回值的函数体：最后一个表达式用 return 交出值。"""
+        pad = " " * indent
+        items = block.items
+        out: list[str] = []
+        if not items:
+            return [pad + "return undefined;"]
+        for item in items[:-1]:
+            out.extend(self.stmt(item, indent))
+        last = items[-1]
+        if isinstance(last, N.ExprStmt):
+            out.append(pad + f"return {self.expr(last.expr)};")
+        elif isinstance(last, N.Block):
+            out.append(pad + f"return {self.block_expr(last)};")
+        elif isinstance(last, N.ReturnStmt):
+            out.extend(self.stmt(last, indent))
+            out.append(pad + "return undefined;")
+        else:
+            out.extend(self.stmt(last, indent))
+            out.append(pad + "return undefined;")
+        return out
+
+    def block_stmt(self, block: N.Block, indent: int) -> list[str]:
+        out: list[str] = []
+        for item in block.items:
+            out.extend(self.stmt(item, indent))
+        return out
+
+    def block_expr(self, block: N.Block) -> str:
+        lines = ["(() => {"]
+        lines.extend(self.block_value(block, 4))
+        lines.append("})()")
+        return "\n".join(lines)
+
+    def stmt(self, node: Any, indent: int) -> list[str]:
+        pad = " " * indent
+        if isinstance(node, N.VarDecl):
+            value = self.expr(node.value) if node.value is not None else "undefined"
+            return [pad + f"let {self.var_name(node.sym)} = {value};"]
+        if isinstance(node, N.Assign):
+            return [pad + f"{self.var_name(node.target.sym)} = {self.expr(node.value)};"]
+        if isinstance(node, N.ReturnStmt):
+            value = self.expr(node.value) if node.value is not None else "undefined"
+            return [pad + f"throw new __Return({value});"]
+        if isinstance(node, N.WhileStmt):
+            out = [pad + f"while ({self.expr(node.cond)}) {{"]
+            out.extend(self.block_stmt(node.body, indent + 4))
+            out.append(pad + "}")
+            return out
+        if isinstance(node, N.ForRangeStmt):
+            return self.for_loop(node, indent)
+        if isinstance(node, N.Block):
+            out = [pad + "{"]
+            out.extend(self.block_stmt(node, indent + 4))
+            out.append(pad + "}")
+            return out
+        if isinstance(node, N.ExprStmt):
+            return [pad + f"{self.expr(node.expr)};"]
+        raise AssertionError(f"未处理的语句节点：{type(node).__name__}")
+
+    def for_loop(self, node: N.ForRangeStmt, indent: int) -> list[str]:
+        pad = " " * indent
+        v = self.var_name(node.var.sym)
+        iterable = node.iterable
+        if isinstance(iterable, N.RangeExpr):
+            start_t = self.tmp("start")
+            end_t = self.tmp("end")
+            out = [
+                pad + "{",
+                pad + f"  const {start_t} = {self.expr(iterable.start)};",
+                pad + f"  const {end_t} = {self.expr(iterable.end)};",
+            ]
+            if iterable.inclusive:
+                out.extend([
+                    pad + f"  if ({end_t} === __INT_MAX && {start_t} <= {end_t}) {{",
+                    pad + f"    __fault(\"E0702\", \"for 的区间终点是 Int 的最大值，无法再多算一次\", "
+                             f"\"把终点改小一点；要数到最大值可以先数到 最大值 - 1 再单独处理最后一步。\", "
+                             f"{self._site(iterable)});",
+                    pad + "  }",
+                ])
+                out.append(pad + f"  for (let {v} = {start_t}; {v} <= {end_t}; {v} += 1n) {{")
+            else:
+                out.append(pad + f"  for (let {v} = {start_t}; {v} < {end_t}; {v} += 1n) {{")
+            out.extend(self.block_stmt(node.body, indent + 4))
+            out.append(pad + "  }")
+            out.append(pad + "}")
+            return out
+        out = [pad + f"for (const {v} of {self.expr(iterable)}) {{"]
+        out.extend(self.block_stmt(node.body, indent + 4))
+        out.append(pad + "}")
+        return out
+
+    # ---- 表达式 ----
+
+    def expr(self, node: Any) -> str:
+        if isinstance(node, N.IntLit):
+            return f"({node.value}n)"
+        if isinstance(node, N.FloatLit):
+            return f"({repr(node.value)})"
+        if isinstance(node, N.BoolLit):
+            return "true" if node.value else "false"
+        if isinstance(node, N.StringLit):
+            return self.string(node)
+        if isinstance(node, N.VarRef):
+            return self.var_ref(node)
+        if isinstance(node, N.Unary):
+            return self.unary(node)
+        if isinstance(node, N.Binary):
+            return self.binary(node)
+        if isinstance(node, N.Call):
+            return self.call(node)
+        if isinstance(node, N.MethodCall):
+            return self.method(node)
+        if isinstance(node, N.Block):
+            return self.block_expr(node)
+        if isinstance(node, N.IfExpr):
+            return self.if_expr(node)
+        if isinstance(node, N.ListLit):
+            return "[" + ", ".join(self.expr(x) for x in node.items) + "]"
+        if isinstance(node, N.ConstructExpr):
+            owner = "Option" if node.ctor in ("Some", "None") else "Result"
+            args = ", ".join(self.expr(a) for a in node.args)
+            return f"__enum({_js_str(owner)}, {_js_str(node.ctor)}, [{args}])"
+        if isinstance(node, N.RecordLit):
+            tname = node.type_info.name if node.type_info is not None else node.type_name
+            fields = ", ".join(f"{_js_str(fname)}: {self.expr(value)}"
+                               for fname, _, value in node.fields)
+            return f"__record({_js_str(tname)}, {{{fields}}})"
+        if isinstance(node, N.FieldAccess):
+            return (f"__field({self.expr(node.receiver)}, {_js_str(node.name)}, "
+                    f"{self._site(node, node.name_span)})")
+        if isinstance(node, N.MatchExpr):
+            return self.match(node)
+        raise AssertionError(f"未处理的表达式节点：{type(node).__name__}")
+
+    def string(self, node: N.StringLit) -> str:
+        if not node.parts:
+            return '""'
+        chunks: list[str] = []
+        for part in node.parts:
+            if part[0] == "text":
+                if part[1]:
+                    chunks.append(_js_str(part[1]))
+            else:
+                chunks.append(f"__toText({self.expr(part[1])}, false)")
+        if len(chunks) == 1:
+            return chunks[0]
+        return "(" + " + ".join(chunks) + ")"
+
+    def var_ref(self, node: N.VarRef) -> str:
+        sym = node.sym
+        if sym.kind == "ctor":
+            tname = sym.owner.name if sym.owner is not None else sym.ty
+            variant = sym.variant or sym.name
+            return f"__enum({_js_str(tname)}, {_js_str(variant)}, [])"
+        return self.var_name(sym)
+
+    def unary(self, node: N.Unary) -> str:
+        operand = self.expr(node.operand)
+        if node.op == "-":
+            if node.ty == "Int":
+                return f"__ineg({operand}, {self._site(node)})"
+            return f"(-{operand})"
+        if node.op == "not":
+            return f"(!{operand})"
+        raise AssertionError(node.op)
+
+    def binary(self, node: N.Binary) -> str:
+        op = node.op
+        left = self.expr(node.left)
+        right = self.expr(node.right)
+        if op == "and":
+            return f"({left} && {right})"
+        if op == "or":
+            return f"({left} || {right})"
+        lty = node.left.ty or "Int"
+        site = self._site(node)
+        if op == "+":
+            if lty == "String":
+                return f"({left} + {right})"
+            if lty == "Float":
+                return f"({left} + {right})"
+            return f"__iadd({left}, {right}, {site})"
+        if op == "-":
+            if lty == "Float":
+                return f"({left} - {right})"
+            return f"__isub({left}, {right}, {site})"
+        if op == "*":
+            if lty == "Float":
+                return f"({left} * {right})"
+            return f"__imul({left}, {right}, {site})"
+        if op == "/":
+            if lty == "Float":
+                return f"__fdiv({left}, {right}, {site})"
+            return f"__idiv({left}, {right}, {site})"
+        if op == "%":
+            return f"__imod({left}, {right}, {site})"
+        if op == "==":
+            return f"__eq({left}, {right})"
+        if op == "!=":
+            return f"(!__eq({left}, {right}))"
+        if op in ("<", "<=", ">", ">="):
+            if lty == "String":
+                return f"(__strCmp({left}, {right}) {op} 0)"
+            return f"({left} {op} {right})"
+        raise AssertionError(op)
+
+    def call(self, node: N.Call) -> str:
+        return self.invocation(node.sym, node.name, node.args, node)
+
+    def invocation(self, sym: Any, name: str, args: list[N.Node], node: Any) -> str:
+        if sym.kind == "builtin":
+            rendered = ", ".join(self.expr(a) for a in args)
+            site = self._site(node)
+            if name == "print":
+                return f"__print([{rendered}])"
+            if name == "input":
+                return f"__input({site})"
+            if name == "read_file":
+                return f"__readFile({rendered})"
+            if name == "write_file":
+                return f"__writeFile({rendered})"
+            if name == "random":
+                return "__random()"
+            if name == "abort":
+                return f"__abort({rendered}, {site})"
+            raise AssertionError(name)
+        if sym.kind == "ctor":
+            tname = sym.owner.name if sym.owner is not None else (sym.ty or name)
+            variant = sym.variant or name
+            rendered = ", ".join(self.expr(a) for a in args)
+            return f"__enum({_js_str(tname)}, {_js_str(variant)}, [{rendered}])"
+        fn_name = self.fn_name(sym)
+        rendered = ", ".join(self.expr(a) for a in args)
+        return f"__call({fn_name}, {self._site(node)}, [{rendered}])"
+
+    def method(self, node: N.MethodCall) -> str:
+        if getattr(node, "sym", None) is not None:
+            return self.invocation(node.sym, node.name, node.args, node)
+        recv = self.expr(node.receiver)
+        args = [self.expr(a) for a in node.args]
+        name = node.name
+        rty = node.receiver.ty or ""
+        site = self._site(node, node.name_span)
+        if rty.startswith("List<"):
+            if name == "len":
+                return f"__listLen({recv})"
+            if name == "get":
+                return f"__listGet({recv}, {args[0]}, {site})"
+            if name == "push":
+                return f"__listPush({recv}, {args[0]})"
+            raise AssertionError(name)
+        if rty == "String":
+            unary = {
+                "len": f"__strLen({recv})",
+                "to_string": f"__toText({recv}, false)",
+                "trim": f"__strTrim({recv})",
+            }
+            if name in unary:
+                return unary[name]
+            if name == "to_int":
+                return f"__strToInt({recv}, {site})"
+            if name == "to_float":
+                return f"__strToFloat({recv}, {site})"
+            if name == "at":
+                return f"__strAt({recv}, {args[0]}, {site})"
+            if name == "slice":
+                return f"__strSlice({recv}, {args[0]}, {args[1]}, {site})"
+            if name == "find":
+                return f"__strFind({recv}, {args[0]})"
+            if name == "contains":
+                return f"__strContains({recv}, {args[0]})"
+            if name == "starts_with":
+                return f"__strStartsWith({recv}, {args[0]})"
+            if name == "ends_with":
+                return f"__strEndsWith({recv}, {args[0]})"
+            if name == "replace":
+                return f"__strReplace({recv}, {args[0]}, {args[1]})"
+            if name == "split":
+                return f"__strSplit({recv}, {args[0]}, {site})"
+            raise AssertionError(name)
+        if rty == "Int":
+            if name == "to_float":
+                return f"__intToFloat({recv})"
+            if name == "to_string":
+                return f"__toText({recv}, false)"
+            raise AssertionError(name)
+        if rty == "Float":
+            if name == "to_int":
+                return f"__floatToInt({recv})"
+            if name == "to_string":
+                return f"__toText({recv}, false)"
+            raise AssertionError(name)
+        if rty == "Bool":
+            if name == "to_string":
+                return f"__toText({recv}, false)"
+            raise AssertionError(name)
+        raise AssertionError(f"未知接收者类型 {rty} 的方法 {name}")
+
+    def if_expr(self, node: N.IfExpr) -> str:
+        lines = ["(() => {", f"  if ({self.expr(node.cond)}) {{"]
+        lines.extend(self.block_value(node.then_block, 4))
+        branch = node.else_branch
+        if branch is None:
+            lines.append("  }")
+            lines.append("  return undefined;")
+        else:
+            lines.append("  } else {")
+            if isinstance(branch, N.Block):
+                lines.extend(self.block_value(branch, 4))
+            else:
+                lines.append(f"    return {self.expr(branch)};")
+            lines.append("  }")
+        lines.append("})()")
+        return "\n".join(lines)
+
+    def match(self, node: N.MatchExpr) -> str:
+        s = self.tmp("scrut")
+        lines = ["(() => {", f"  const {s} = {self.expr(node.scrutinee)};"]
+        for arm in node.arms:
+            if arm.pattern_name == "_":
+                lines.append("  {")
+                lines.extend(self.arm_body(arm, 4))
+                lines.append("  }")
+            else:
+                lines.append(f"  if ({s}.__v === {_js_str(arm.pattern_name)}) {{")
+                for i, b in enumerate(arm.bindings):
+                    lines.append(f"    const {self.var_name(b.sym)} = {s}.__f[{i}];")
+                lines.extend(self.arm_body(arm, 4))
+                lines.append("  }")
+        lines.append(
+            f"  __fault(\"E0501\", `match 没有覆盖「${{{s}.__v}}」分支`, "
+            f"\"补上这个分支，或在最后写一个 _ => ...。\", {self._site(node)});"
+        )
+        lines.append("})()")
+        return "\n".join(lines)
+
+    def arm_body(self, arm: N.MatchArm, indent: int) -> list[str]:
+        pad = " " * indent
+        if isinstance(arm.body, N.Block):
+            return self.block_value(arm.body, indent)
+        return [pad + f"return {self.expr(arm.body)};"]
+
+
+def emit_js(entry: Module) -> str:
+    """把编译后的入口模块及其依赖生成一份独立的 ES Module 源码。"""
+    _validate_entry(entry)
+    return _JsEmitter(entry).emit()
+
+
+def build_artifact(entry: Module, title: str | None = None) -> tuple[str, str]:
+    """返回 (JavaScript 源码, 可直接在浏览器打开的 HTML 页面)。"""
+    js = emit_js(entry)
+    html = _html_page(title or entry.path.stem, js)
+    return js, html
+
+
+def _html_page(title: str, js: str) -> str:
+    safe_title = (title.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{safe_title} · 芽语言小工具</title>
+  <style>
+    :root {{ color-scheme: light; }}
+    * {{ box-sizing: border-box; }}
+    body {{
+      margin: 0;
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      background: #f3f8f4;
+      color: #1d2b22;
+      display: flex;
+      justify-content: center;
+      padding: 40px 16px;
+    }}
+    main {{
+      width: min(760px, 100%);
+      background: #ffffff;
+      border: 1px solid #d7e6dc;
+      border-radius: 14px;
+      box-shadow: 0 12px 32px rgba(20, 87, 55, 0.08);
+      padding: 28px 28px 24px;
+    }}
+    h1 {{ margin: 0 0 6px; font-size: 24px; color: #124a2f; }}
+    .hint {{ margin: 0 0 18px; color: #5a6f62; font-size: 14px; }}
+    pre {{
+      margin: 0;
+      min-height: 180px;
+      padding: 16px;
+      background: #0f1f17;
+      color: #d9f2e3;
+      border-radius: 10px;
+      font-family: "Cascadia Code", Consolas, "Courier New", monospace;
+      font-size: 14px;
+      line-height: 1.65;
+      white-space: pre-wrap;
+      word-break: break-word;
+      overflow-x: auto;
+    }}
+  </style>
+</head>
+<body>
+  <main>
+    <h1>{safe_title}</h1>
+    <p class="hint">由芽语言（Ya）编译生成，可直接在浏览器中运行；输入框来自浏览器 prompt。</p>
+    <pre id="ya-output"></pre>
+  </main>
+  <script type="module">
+{js}
+  </script>
+</body>
+</html>
+"""

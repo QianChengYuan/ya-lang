@@ -32,5 +32,10 @@ jobs:
         run: ya fmt --check examples stdlib tests/ya
       - name: 标准库断言测试
         run: ya test
+      - name: 构建网页小工具
+        shell: bash
+        run: |
+          ya build examples/12_tip_calc.ya
+          printf '100\n15\n' | node dist/12_tip_calc.mjs
       - name: 构建文档网站
         run: python tools/build_site.py --out _site

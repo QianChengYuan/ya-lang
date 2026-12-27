@@ -19,6 +19,7 @@ from .parse import parse
 # 导入时避免顶层循环引用：resolve.Sym 只在类型注解中用到
 from typing import TYPE_CHECKING
 if TYPE_CHECKING:
+    from .project import Project
     from .resolve import Sym
 
 
@@ -102,9 +103,11 @@ def read_source(path: Path, display: str, span: Span | None = None,
 class Session:
     """一次编译所涉及的全部模块（入口 + 递归导入的模块）。"""
 
-    def __init__(self, entry_path: Path | None = None) -> None:
+    def __init__(self, entry_path: Path | None = None,
+                 project: "Project | None" = None) -> None:
         self.by_path: dict[Path, Module] = {}
         self._compiled: set[Module] = set()
+        self.project = project
         self.entry: Module | None = None
         if entry_path is not None:
             self.entry = self._load(entry_path.resolve(), entry_path.stem, [])
@@ -157,6 +160,18 @@ class Session:
         ]
         if self.entry is not None:
             candidates.append(self.entry.path.parent.joinpath(*item.path).with_suffix(".ya"))
+        if self.project is not None:
+            # 项目入口所在目录（通常是 src/；例如 tests/ya 里的测试导入 src/ 下的模块）
+            candidates.append(self.project.entry.parent.joinpath(*item.path).with_suffix(".ya"))
+            # 依赖包：use 包名 → <依赖>/src/<包名>.ya；use 包名.模块 → <依赖>/src/<模块>.ya
+            first = item.path[0]
+            dep = self.project.dependencies.get(first)
+            if dep is not None:
+                if len(item.path) == 1:
+                    candidates.append(dep.src / f"{first}.ya")
+                else:
+                    candidates.append(dep.src.joinpath(*item.path[1:]).with_suffix(".ya"))
+                candidates.append(dep.src.joinpath(*item.path).with_suffix(".ya"))
         target = next((c for c in candidates if c.is_file()), candidates[0])
         use_alias = item.path[-1]
         if use_alias in module.imports:
@@ -268,6 +283,6 @@ def load_import(session: Session, module: Module, item: N.UseDecl) -> Module:
     return module.imports[item.path[-1]]
 
 
-def compile_entry(path: Path):
+def compile_entry(path: Path, project: "Project | None" = None):
     """编译入口文件及其依赖，返回入口模块。"""
-    return Session(path).compile()
+    return Session(path, project=project).compile()

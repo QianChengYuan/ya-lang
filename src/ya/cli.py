@@ -2,15 +2,15 @@
 
 命令一览（规划见 docs/PLAN.md 5.1）：
 
-    ya run <文件>     编译并运行（v0.1）
-    ya check <文件>   只做类型检查，不运行（v0.2）
-    ya build          产出发布物（v0.5）
-    ya new 项目名     生成项目骨架（v0.5）
+    ya run [文件]     编译并运行（省略文件时运行当前项目入口）（v0.1 / v0.5 项目模式）
+    ya check [文件]   只做类型检查，不运行（v0.2 / v0.5 项目模式）
+    ya build [文件]   产出发布物：.mjs 与可直接在浏览器打开的 .html（v0.5）
+    ya new 项目名     生成项目骨架：ya.toml、src/main.ya、tests/ya/main_test.ya（v0.5）
     ya fmt            统一代码风格（v0.3）
-    ya test           运行项目测试（v0.3）
+    ya test           运行 *_test.ya 断言测试（v0.3）
     ya repl           交互式执行（v0.4）
 
-退出码：0 成功；1 编译或运行出错；2 用法错误；3 该子命令尚未实现。
+退出码：0 成功；1 编译、配置或运行出错；2 用法错误。
 """
 
 from __future__ import annotations
@@ -25,12 +25,7 @@ from . import __version__
 from .diagnostics import CompileError, RuntimeFault, render
 from .eval import evaluate
 from .modules import compile_entry
-
-# 各子命令的计划版本，用于「尚未实现」提示
-_PLANNED = {
-    "build": "v0.5",
-    "new": "v0.5",
-}
+from .project import Project, ProjectError, create_project, find_project
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -46,16 +41,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub = parser.add_subparsers(dest="command", metavar="命令")
 
-    p_run = sub.add_parser("run", help="编译并运行指定文件（v0.1）")
-    p_run.add_argument("file", help="要运行的 .ya 文件")
+    p_run = sub.add_parser("run", help="编译并运行指定文件或当前项目")
+    p_run.add_argument("file", nargs="?", help="要运行的 .ya 文件（省略时运行当前项目入口）")
 
-    p_check = sub.add_parser("check", help="只做类型检查，不运行（v0.2）")
-    p_check.add_argument("file", nargs="?", help="要检查的 .ya 文件")
+    p_check = sub.add_parser("check", help="只做类型检查，不运行")
+    p_check.add_argument("file", nargs="?", help="要检查的 .ya 文件（省略时检查当前项目入口）")
 
-    sub.add_parser("build", help="产出发布物（v0.5）")
+    p_build = sub.add_parser("build", help="产出发布物：.mjs 与浏览器页面 .html（v0.5）")
+    p_build.add_argument("file", nargs="?", help="要构建的 .ya 文件（省略时构建当前项目入口）")
+    p_build.add_argument("-o", "--out", default=None,
+                         help="输出的 .mjs 路径（默认 dist/<名字>.mjs；同名 .html 自动生成）")
 
     p_new = sub.add_parser("new", help="生成项目骨架（v0.5）")
-    p_new.add_argument("name", help="项目名")
+    p_new.add_argument("name", help="项目名（英文，例如 hello-ya）")
 
     p_fmt = sub.add_parser("fmt", help="统一代码风格（v0.3）")
     p_fmt.add_argument("path", nargs="+", help="要格式化的 .ya 文件或目录")
@@ -74,7 +72,11 @@ def _print_error(err: CompileError | RuntimeFault, path: str, source: str) -> No
         print(render(diag, diag.path or path, diag.source or source), file=sys.stderr)
 
 
-def _load_entry(filename: str):
+def _print_project_error(err: ProjectError) -> None:
+    print(err.render(), file=sys.stderr)
+
+
+def _load_entry(filename: str, project: Project | None = None):
     """读取入口文件；文件不存在或编码不对时给出与 v0.1 一致的提示。"""
     path = Path(filename)
     if not path.is_file():
@@ -88,23 +90,70 @@ def _load_entry(filename: str):
         print("  提示：芽语言源码统一使用 UTF-8 编码，请把文件另存为 UTF-8。", file=sys.stderr)
         return None, None, None
     try:
-        module = compile_entry(path)
+        module = compile_entry(path, project=project)
     except CompileError as err:
         _print_error(err, path.name, source)
         return None, None, None
     return path, source, module
 
 
-def check_file(filename: str) -> int:
-    path, source, module = _load_entry(filename)
+def _resolve_entry(filename: str | None, command: str) -> tuple[str, Project | None] | None:
+    """确定入口文件：显式文件优先，否则读取当前目录所在的 ya.toml 项目。"""
+    if filename is not None:
+        path = Path(filename)
+        if not path.is_file():
+            print(f"错误[E0001]  找不到文件：{filename}", file=sys.stderr)
+            print("  提示：确认文件路径写对了，并且文件确实存在。", file=sys.stderr)
+            return None
+        try:
+            project = find_project(path.resolve().parent)
+        except ProjectError as err:
+            _print_project_error(err)
+            return None
+        return filename, project
+    try:
+        project = find_project(Path.cwd())
+    except ProjectError as err:
+        _print_project_error(err)
+        return None
+    if project is None:
+        print(
+            f"错误[E0003]  {command} 需要指定 .ya 文件，或者在一个有 ya.toml 的项目目录里运行",
+            file=sys.stderr,
+        )
+        print(
+            f"  提示：写成 ya {command} <文件>，或先用 ya new 项目名 生成项目骨架。",
+            file=sys.stderr,
+        )
+        return None
+    if not project.entry.is_file():
+        print(f"错误[E0001]  找不到项目入口文件：{project.entry}", file=sys.stderr)
+        print(
+            f"  提示：检查 {project.toml_path.name} 里的 entry 字段，确认文件确实存在。",
+            file=sys.stderr,
+        )
+        return None
+    return str(project.entry), project
+
+
+def check_file(filename: str | None = None) -> int:
+    resolved = _resolve_entry(filename, "check")
+    if resolved is None:
+        return 1
+    filename, project = resolved
+    path, source, module = _load_entry(filename, project=project)
     if module is None:
         return 1
     print(f"检查通过：{path.name}")
     return 0
 
 
-def run_file(filename: str) -> int:
-    path, source, module = _load_entry(filename)
+def run_file(filename: str | None = None) -> int:
+    resolved = _resolve_entry(filename, "run")
+    if resolved is None:
+        return 1
+    filename, project = resolved
+    path, source, module = _load_entry(filename, project=project)
     if module is None:
         return 1
     try:
@@ -114,6 +163,69 @@ def run_file(filename: str) -> int:
         return 1
     return 0
 
+
+def _display_path(path: Path) -> str:
+    try:
+        return path.resolve().relative_to(Path.cwd().resolve()).as_posix()
+    except ValueError:
+        return str(path)
+
+
+def build_file(filename: str | None = None, out: str | None = None) -> int:
+    from .js import build_artifact
+
+    explicit = filename is not None
+    resolved = _resolve_entry(filename, "build")
+    if resolved is None:
+        return 1
+    filename, project = resolved
+    path, source, module = _load_entry(filename, project=project)
+    if module is None:
+        return 1
+    try:
+        title = project.display if project is not None and not explicit else None
+        js, html = build_artifact(module, title)
+    except CompileError as err:
+        _print_error(err, path.name, source)
+        return 1
+
+    if out is not None:
+        out_mjs = Path(out)
+        if not out_mjs.is_absolute():
+            out_mjs = Path.cwd() / out_mjs
+    elif project is not None and not explicit:
+        out_mjs = project.root / "dist" / f"{project.name}.mjs"
+    else:
+        out_mjs = Path.cwd() / "dist" / f"{path.stem}.mjs"
+    out_html = out_mjs.with_suffix(".html")
+
+    try:
+        out_mjs.parent.mkdir(parents=True, exist_ok=True)
+        out_mjs.write_text(js, encoding="utf-8", newline="\n")
+        out_html.write_text(html, encoding="utf-8", newline="\n")
+    except OSError as exc:
+        print(f"错误[E0003]  写不出构建产物：{exc}", file=sys.stderr)
+        print("  提示：确认输出目录有写入权限，或换一个 -o 输出路径。", file=sys.stderr)
+        return 1
+
+    print(f"构建完成：{_display_path(out_mjs)}")
+    print(f"浏览器页面：{_display_path(out_html)}")
+    print("提示：双击 HTML 可在浏览器里直接打开；也可以用 node 运行 .mjs 文件。")
+    return 0
+
+
+def new_project(name: str) -> int:
+    target = Path.cwd() / name
+    try:
+        files = create_project(target, name)
+    except ProjectError as err:
+        _print_project_error(err)
+        return 1
+    print(f"已创建项目：{name}/")
+    for f in files:
+        print(f"  {f.relative_to(Path.cwd()).as_posix()}")
+    print(f"下一步：cd {name}，运行 ya run 或 ya build。")
+    return 0
 
 
 def fmt_path(paths: list[str], check_only: bool = False) -> int:
@@ -143,7 +255,7 @@ def fmt_path(paths: list[str], check_only: bool = False) -> int:
         if formatted != source:
             changed += 1
             if not check_only:
-                f.write_text(formatted, encoding="utf-8")
+                f.write_text(formatted, encoding="utf-8", newline="\n")
                 print(f"已格式化：{f}")
             else:
                 print(f"需要格式化：{f}", file=sys.stderr)
@@ -158,10 +270,10 @@ def fmt_path(paths: list[str], check_only: bool = False) -> int:
 
 
 def test_path(dirname: str) -> int:
-    root = Path(__file__).resolve().parents[2]
+    cwd = Path.cwd()
     path = Path(dirname)
     if not path.is_absolute():
-        path = (Path.cwd() / path).resolve()
+        path = (cwd / path).resolve()
     cases = sorted(path.rglob("*_test.ya")) if path.is_dir() else ([path] if path.is_file() else [])
     if not cases:
         print(f"错误[E0001]  在 {dirname} 下没有找到 *_test.ya 测试文件", file=sys.stderr)
@@ -174,12 +286,12 @@ def test_path(dirname: str) -> int:
     passed = 0
     for case in cases:
         try:
-            rel = case.relative_to(root)
+            rel = case.resolve().relative_to(cwd)
         except ValueError:
             rel = case
         result = subprocess.run(
             [sys.executable, "-m", "ya", "run", str(rel)],
-            cwd=root, env=env, capture_output=True, text=True, encoding="utf-8",
+            cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8",
         )
         if result.returncode == 0:
             passed += 1
@@ -190,6 +302,7 @@ def test_path(dirname: str) -> int:
     total = len(cases)
     print(f"测试通过：{passed} / {total}")
     return 0 if passed == total else 1
+
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
@@ -206,18 +319,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "test":
         return test_path(args.path)
     if args.command == "check":
-        if not args.file:
-            print("错误[E0001]  check 需要指定一个 .ya 文件", file=sys.stderr)
-            print("  提示：写成 ya check <文件名>，例如 ya check examples/01_hello.ya。", file=sys.stderr)
-            return 2
         return check_file(args.file)
+    if args.command == "build":
+        return build_file(args.file, args.out)
+    if args.command == "new":
+        return new_project(args.name)
     if args.command == "repl":
         from .repl import run_repl
         return run_repl()
 
-    planned = _PLANNED.get(args.command, "后续版本")
-    print(f"ya {args.command}：尚未实现（计划于 {planned} 推出）。", file=sys.stderr)
-    return 3
+    print(f"ya {args.command}：未知命令。", file=sys.stderr)
+    return 2
 
 
 if __name__ == "__main__":

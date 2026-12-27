@@ -122,8 +122,8 @@ class PlaygroundSiteTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
             out = tmp_dir / "site"
-            written = build_site.build_site(ROOT, out)
-            self.assertIn(out / "playground.html", written)
+            build_site.build_site(ROOT, out)
+            self.assertTrue((out / "playground.html").is_file())
 
             page = (out / "playground.html").read_text(encoding="utf-8")
             payload = _extract_payload(page)

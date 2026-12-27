@@ -305,6 +305,11 @@ def test_path(dirname: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # 统一标准流为 UTF-8，避免英文区域 Windows（cp1252）在 Git Bash/管道下输出中文报错时崩溃。
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
     parser = build_parser()
     args = parser.parse_args(argv if argv is not None else sys.argv[1:])
 

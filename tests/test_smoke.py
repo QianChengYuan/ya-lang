@@ -32,6 +32,16 @@ def _run(*args: str, stdin: str = "") -> subprocess.CompletedProcess[str]:
 
 
 class CliSmokeTest(unittest.TestCase):
+    def test_chinese_output_survives_cp1252_stdout(self) -> None:
+        # 复现英文区域 Windows 管道/Git Bash：即便启动时 stdout 被设为 cp1252，中文输出也不崩。
+        env = dict(os.environ, PYTHONPATH=str(SRC), PYTHONIOENCODING="cp1252")
+        result = subprocess.run(
+            [sys.executable, "-m", "ya", "check", "examples/01_hello.ya"],
+            cwd=ROOT, env=env, capture_output=True, encoding="utf-8",
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("检查通过", result.stdout)
+
     def test_version(self) -> None:
         result = _run("--version")
         self.assertEqual(result.returncode, 0)

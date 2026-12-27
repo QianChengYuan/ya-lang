@@ -1,6 +1,6 @@
 # 芽语言（Ya）半小时入门
 
-> 目标：从零开始，30 分钟写出并运行自己的第一个小程序，再把它发布成浏览器小工具。
+> 目标：从零开始，30 分钟写出并运行自己的第一个小程序，再把它发布成浏览器命令行式交互页。
 > 编译与开发需要 Python 3.11 及以上；`ya build` 生成的 HTML 发布物无需安装 Python 或芽语言编译器。芽语言源码后缀 `.ya`，UTF-8 编码。
 
 ## 第 1 步：装好编译器（3 分钟）
@@ -105,20 +105,31 @@ fn main() {
 }
 ```
 
-`use stdlib.text` 导入仓库根目录下的 `stdlib/text.ya`，之后用 `text.函数名` 调用。标准库共十个模块（v0.3 首批六个，主干新增 `args`/`json`/`regex`/`time` 四个）：
+`use stdlib.text` 导入仓库根目录下的 `stdlib/text.ya`，之后用 `text.函数名` 调用。标准库共十一个模块（v0.3 首批六个，主干新增 `args`/`json`/`regex`/`time`/`path` 五个）：
 
 | 模块 | 用途 |
 | ---- | ---- |
-| `stdlib.text` | 长度、截取、查找、替换、切分、安全的 `to_int`/`to_float` |
+| `stdlib.text` | 长度、截取、查找、替换、切分、安全的 `to_int`/`to_float`；`text.join(items, sep)` 一次性拼接文本列表 |
 | `stdlib.math` | 绝对值、取整、幂、平方根、随机整数、区间限制 |
 | `stdlib.list` | 整数/文本列表求和、最值、查找、删除、反转、拼接 |
 | `stdlib.map` | 字符串键到整数值的轻量映射 `StrIntMap`（插入/删除返回新映射） |
-| `stdlib.io` | 读写文本文件、读一行输入 |
+| `stdlib.io` | 读写/追加文本文件、读一行输入、写标准错误、读环境变量、退出码 |
+| `stdlib.path` | 路径文本处理：`path.join(parts)`、`dirname`、`basename`、`extname`、`is_absolute`（`/` 与 `\` 都算分隔符，返回值统一用 `/`） |
 | `stdlib.test` | `assert_eq_int` / `assert_true` / `fail` 等断言 |
 | `stdlib.args` | 命令行参数：`args.all()`、`len()`、`get(i)`、`has_flag("--x")`、`value("--name")`；`ya run 文件.ya -- 参数...` 与 Node 产物都会透传参数 |
 | `stdlib.json` | JSON 解析与生成：`json.parse(text)` / `json.stringify(value)` 返回 `Result`，`Json` 类型体系可用 `json.null()`、`json.int(1)`、`json.object([...])` 等构造与 `json.get`/`json.at`/`json.as_*` 读取 |
 | `stdlib.regex` | 正则匹配、查找、替换、切分：`matches`/`find_all`/`replace`/`split`，失败返回 `Err(原因)`（如非法正则）而不是中止程序 |
 | `stdlib.time` | 时间：`time.now()`、`time.now_ms()` 当前时间戳，`time.elapsed_ms(start_ms)` 计算耗时 |
+
+除了模块函数，还有几个直接可用的内建函数（解释器与 `ya build` 产物行为一致）：
+
+| 内建函数 | 用途 |
+| -------- | ---- |
+| `print(...)` / `print_err(...)` | 打印到标准输出 / 标准错误（参数按空格连接，末尾换行） |
+| `join_text(parts: List<String>, sep: String) -> String` | 把文本列表一次性拼好（O(n)）；需要「字符串构建器」时用 `var parts: List<String> = []` 循环 `parts.push(片段)`，最后 `text.join(parts, "")` |
+| `read_file(path)` / `write_file(path, text)` / `append_file(path, text)` | 读、覆盖写、追加写，都返回 `Result`，失败给 `Err(原因)` |
+| `env_get(name) -> Option<String>` | 读环境变量，没有则 `None` |
+| `exit(code: Int)` | 立即结束程序，退出码取低 8 位（`exit(300)` → 44） |
 
 ## 第 5 步：枚举、记录与 match（7 分钟）
 

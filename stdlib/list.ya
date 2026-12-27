@@ -96,14 +96,7 @@ pub fn contains_string(xs: List<String>, target: String) -> Bool {
 }
 
 pub fn join_strings(xs: List<String>, sep: String) -> String {
-    var out = ""
-    for i in 0..xs.len() {
-        if i > 0 {
-            out = out + sep
-        }
-        out = out + xs.get(i)
-    }
-    out
+    join_text(xs, sep)
 }
 
 # ---- 高阶集合算法（泛型） ----

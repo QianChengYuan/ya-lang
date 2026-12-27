@@ -1,8 +1,13 @@
 # stdlib/io.ya —— 输入输出与文件读写
-# 说明：print 与 input 是内建函数，这里提供统一风格的模块包装。
+# 说明：print / print_err / input / read_file / write_file / append_file /
+# env_get / exit 都是内建函数，这里提供统一风格的模块包装。
 
 pub fn print_line(text: String) {
     print(text)
+}
+
+pub fn print_err_line(text: String) {
+    print_err(text)
 }
 
 pub fn read_line() -> String {
@@ -15,4 +20,16 @@ pub fn read_text(path: String) -> Result<String, String> {
 
 pub fn write_text(path: String, content: String) -> Result<Bool, String> {
     write_file(path, content)
+}
+
+pub fn append_text(path: String, content: String) -> Result<Bool, String> {
+    append_file(path, content)
+}
+
+pub fn env(name: String) -> Option<String> {
+    env_get(name)
+}
+
+pub fn exit_program(code: Int) {
+    exit(code)
 }

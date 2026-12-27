@@ -53,9 +53,14 @@ def _split_type_name(name: str) -> tuple[str, list[str]]:
 BUILTINS: dict[str, dict[str, Any]] = {
     # name -> {arity: None 表示个数不限, ret: 返回类型, params: 参数类型}
     "print": {"arity": None, "ret": "Void", "params": []},
+    "print_err": {"arity": None, "ret": "Void", "params": []},
     "input": {"arity": 0, "ret": "String", "params": []},
     "read_file": {"arity": 1, "ret": "Result<String,String>", "params": ["String"]},
     "write_file": {"arity": 2, "ret": "Result<Bool,String>", "params": ["String", "String"]},
+    "append_file": {"arity": 2, "ret": "Result<Bool,String>", "params": ["String", "String"]},
+    "env_get": {"arity": 1, "ret": "Option<String>", "params": ["String"]},
+    "exit": {"arity": 1, "ret": "Never", "params": ["Int"]},
+    "join_text": {"arity": 2, "ret": "String", "params": ["List<String>", "String"]},
     "random": {"arity": 0, "ret": "Float", "params": []},
     "abort": {"arity": 1, "ret": "Never", "params": ["String"]},
     "panic": {"arity": 1, "ret": "Never", "params": ["String"]},

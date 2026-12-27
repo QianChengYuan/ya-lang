@@ -218,7 +218,7 @@ fn describe<T>(v: T) -> String where T: Show { v.show() }
 | 区间 | `a..=b`、`a..b` | 仅用于 `Int`，出现在 `for` 中；前者含终点，后者不含 |
 | 成员 | `value.method()`、`record.field` | 方法调用与记录字段访问；列表方法 `len/get/push/set/remove_at/contains`，文本方法 `at/slice/find/contains/starts_with/ends_with/replace/split/trim` |
 | 构造 | `Some(v)`、`None`、`Ok(v)`、`Err(e)`、`Ctor(...)`、`Type(字段: 值, ...)`、`[a, b]` | 枚举、记录与列表构造 |
-| 内建函数 | `print`、`input`、`read_file`、`write_file`、`random`、`abort` | v0.3 起文件读写返回 `Result`，`abort` 触发 E0706 |
+| 内建函数 | `print`、`print_err`、`input`、`read_file`、`write_file`、`append_file`、`env_get`、`exit`、`join_text`、`random`、`abort` | v0.3 起文件读写返回 `Result`，`abort` 触发 E0706；`print_err` 写标准错误，`append_file` 追加写，`env_get` 读环境变量（`Option<String>`），`exit(code)` 立即结束程序（退出码取低 8 位），`join_text(parts, sep)` 一次性拼接文本列表 |
 
 - 优先级（从高到低）：成员调用与后缀 `?` → `**` → 一元 `-` → `*` `/` `%` → `+` `-` → `<<` `>>` → `&` → `^` → `|` → 比较与 `not` → `and` → `or`。
 - `**` 右结合且比一元负号更紧：`-2 ** 2` 等于 `-(2 ** 2)` 即 `-4`，`2 ** 3 ** 2` 等于 `2 ** (3 ** 2)` 即 `512`；要算负底数的幂请加括号 `(-2) ** 2`。
@@ -235,7 +235,7 @@ fn describe<T>(v: T) -> String where T: Show { v.show() }
 1. 官方示例、标准库、包生态用英文标识符；字符串和注释用中文。
 2. 缩进 4 个空格；行尾不留空白；文件末尾留一个空行。
 3. 类型名用大驼峰 `Shape`、`Person`；函数与变量用小写蛇形 `factorial`、`to_float`。
-4. 标准库模块名为英文小写：`text`、`list`、`map`、`math`、`io`、`test`。
+4. 标准库模块名为英文小写：`text`、`list`、`map`、`math`、`io`、`path`、`test`。
 
 ## 8. 待定问题清单（实现前必须回填）
 
@@ -269,6 +269,7 @@ fn describe<T>(v: T) -> String where T: Show { v.show() }
 - 当前主干 P1 语言表达力补齐：下标与复合赋值、`for` 遍历 `String`/`HashMap`/`HashSet`、`stdlib.list` 泛型高阶函数与 `xs.sort()/sort_by()`、lambda 期望类型推断、嵌套模式 + guard + `let` 记录解构、显式泛型实参、`stdlib.test` 断言补充；验收示例 `examples/13_word_freq.ya` 与 `tests/test_v12.py` 18 项双后端回归（详见下方「P1 语言表达力补齐」）。
 - 当前主干 P2 数值运算与字面量补齐：位运算 `&`/`|`/`^`、移位 `<<`/`>>`、幂运算 `**`、科学计数法字面量及对应复合赋值 `**= &= |= ^= <<= >>=`；新增运行时错误码 E0710/E0711/E0712 与 `tests/test_v13.py` 13 项双后端回归（详见下方「P2 数值运算与字面量补齐」）。
 - 当前主干 P2 机器可读诊断：`ya check --json` 输出结构化诊断（退出码与文本模式一致、标准错误为空），回归见 `tests/test_v14.py` 5 项（详见下方「P2 机器可读诊断」）。
+- 当前主干 P2 文本拼接与 IO 扩展：内建 `join_text`（`stdlib.text.join` / `stdlib.list.join_strings` 改为委托，整体 O(n)）、`print_err`、`append_file`、`env_get`、`exit`；新增 `stdlib.path` 模块（`join`/`dirname`/`basename`/`extname`/`is_absolute`）与 `stdlib.io` 的 `print_err_line`/`append_text`/`env`/`exit_program`；回归见 `tests/test_v15.py` 12 项双后端差分（详见下方「P2 文本拼接与 IO 扩展」）。
 
 **Float 文本规则（v0.9 起两端一致）**：`Float` 转文本（`print`、字符串插值、`.to_string()`、列表/记录的文本形式、`json.stringify` 的数值输出）按最短往返十进制数字渲染：非有限值为 `inf`、`-inf`、`nan`；负零为 `-0.0`；十进制指数在 [-4, 16) 内用定点写法且整数值补 `.0`（`1.0`、`1000000000000000.0`、`0.0001`），其余用科学计数法且指数至少两位、正指数带 `+`（`1e+16`、`1.5e-07`、`5e-324`、`1.7976931348623157e+308`）。文本转 `Float`（`"…".to_float()` 与 `try_to_float()`）接受首尾空白、可选 `+`/`-`、`[0-9]+(\.[0-9]*)?` 或 `\.[0-9]+`、可选指数 `[eE][+-]?[0-9]+`；不接受下划线、`inf`/`nan` 文本、十六进制；超出双精度范围时得到 `inf`/`-inf` 或 `0.0`。
 
@@ -310,7 +311,19 @@ fn describe<T>(v: T) -> String where T: Show { v.show() }
 - 命令行级错误（找不到文件 `E0001`、不是 UTF-8 `E0002`、没有项目入口或 `ya.toml` 配置问题 `E0003`）也以同样的诊断结构给出（`path` 为空、`line`/`column`/`length` 为 0）。
 - 文本模式输出与退出码不变；回归见 `tests/test_v14.py`（5 项）。
 
-**未实现（计划后续版本）**：接口动态分发（trait 对象）、or-pattern 与 `@` 绑定、泛型记录模式匹配、`let` 解构列表/枚举、通用类型相等的 `assert_eq<T>`、REPL 历史与补全、芽圃语义化版本范围与 Web 上传/搜索平台、字符串构建器/IO 扩展、LSP 重命名/引用/文档符号/格式化等 P2 条目（其余已实现：静态芽圃远程拉取、在线演练场、语言服务器、字面量 `match`、`break`/`continue`、后缀 `?`、函数值/闭包、trait/impl/用户自定义泛型、HashMap/HashSet、json/regex/time/args 标准库、下标与复合赋值、迭代协议、高阶集合算法、嵌套模式与解构、显式泛型实参、位运算/移位/幂运算与科学计数法字面量、`ya check --json` 机器可读诊断）。
+**P2 文本拼接与 IO 扩展（v0.9 主干，解释器与 JS 后端一致）**：
+
+- **文本拼接**：
+  - 新增内建 `join_text(parts: List<String>, sep: String) -> String`：把列表元素按文本渲染后一次性拼接，整体 O(n)；`stdlib.text.join` 与 `stdlib.list.join_strings` 改为直接委托给它，不再在循环里 `out = out + ...`（那是 O(n²)）。
+  - 「字符串构建器」写法：`var parts: List<String> = []` 循环里 `parts.push(片段)`，最后 `text.join(parts, "")` 一次拼好；不需要新的内建类型。
+- **标准错误**：`print_err(...)` 与 `print` 同格式（参数按空格连接、末尾换行），但写到标准错误；`stdlib.io.print_err_line(text)` 是单参数包装。
+- **追加写**：`append_file(path, content) -> Result<Bool, String>`，文件不存在时创建，失败返回 `Err(原因)`（不抛异常）；`stdlib.io.append_text` 为包装。
+- **环境变量**：`env_get(name) -> Option<String>`，没有该变量返回 `None`（空字符串变量返回 `Some("")`）；浏览器里恒为 `None`；`stdlib.io.env` 为包装。
+- **退出码**：`exit(code: Int) -> Never` 立即结束程序（后续语句不执行，不可被用户代码捕获）；进程退出码取 `code` 的低 8 位（`exit(300)` → 44、`exit(-1)` → 255），解释器与 Node 产物一致；`ya test` 里调用 `exit` 记为该用例失败；REPL 里调用 `exit` 结束会话并带回退出码；`stdlib.io.exit_program` 为包装。
+- **路径模块 `stdlib.path`**（纯芽语言实现，只做文本处理、不访问文件系统，两端结果一致）：`/` 与 `\` 都算分隔符，返回值统一用 `/`。`join(parts: List<String>) -> String`（空片段忽略；遇到绝对路径片段从它重新开始；不产生重复的 `/`）、`dirname(p)`（末尾带 `/` 视为目录本身：`a/b/` → `a/b`；无分隔符返回 `.`；根目录返回 `/` 或 `C:/`）、`basename(p)`（去掉目录与末尾 `/`）、`extname(p)`（含点；无扩展名或以点开头的文件名返回空文本）、`is_absolute(p)`（以 `/` 开头或 `C:/` 形式）。
+- **回归**：`tests/test_v15.py` 12 项双后端差分（`join_text` 取值与标准库委托、1000 段构建器写法、内建作值与类型/个数诊断、`stdlib.path` 全部取值、`print_err` 只写 stderr、追加写与读回、`env_get`、退出码与低 8 位、`ya test` 中 `exit` 记失败）。
+
+**未实现（计划后续版本）**：接口动态分发（trait 对象）、or-pattern 与 `@` 绑定、泛型记录模式匹配、`let` 解构列表/枚举、通用类型相等的 `assert_eq<T>`、REPL 历史与补全、芽圃语义化版本范围与 Web 上传/搜索平台、内建类型 `impl`、LSP 重命名/引用/文档符号/格式化等 P2 条目（其余已实现：静态芽圃远程拉取、在线演练场、语言服务器、字面量 `match`、`break`/`continue`、后缀 `?`、函数值/闭包、trait/impl/用户自定义泛型、HashMap/HashSet、json/regex/time/args/path 标准库、下标与复合赋值、迭代协议、高阶集合算法、嵌套模式与解构、显式泛型实参、位运算/移位/幂运算与科学计数法字面量、`ya check --json` 机器可读诊断、文本一次性拼接 `join_text` 与 stderr/追加写/环境变量/退出码/路径工具）。
 
 **测试文件约定**：`ya test` 发现名为 `*_test.ya` 的文件后——① 文件含 `fn main()` 时，按旧模式整文件运行一次 `main`（文件中其他以 `test_` 开头的辅助函数不会被单独拆开）；② 文件不含 `main` 时，按源码顺序发现并逐个运行无参数、省略返回类型的 `fn test_名字()`，每个用例使用新的解释器实例隔离执行，失败不阻断后续用例，最后打印 `测试通过：通过数 / 总数` 并列出未通过用例。默认在 `ya.toml` 所属项目根目录的 `tests/ya/` 下查找（无项目则查当前目录下 `tests/ya`），也可显式传入目录或单个文件路径。`ya fmt` 支持省略路径（默认当前目录）与 `--check` 差异输出。
 

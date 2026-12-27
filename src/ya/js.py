@@ -304,6 +304,21 @@ function __print(args) {
   __emit(args.map((v) => __toText(v, false)).join(" "), false);
   return undefined;
 }
+function __printErr(args) {
+  __emit(args.map((v) => __toText(v, false)).join(" "), true);
+  return undefined;
+}
+function __joinText(parts, sep) {
+  // 与解释器 join_text 对齐：元素按文本渲染后一次性拼接（O(n)，不做逐段 +=）。
+  return parts.map((v) => (typeof v === "string" ? v : __toText(v, false))).join(sep);
+}
+class __YaExit {
+  constructor(code) { this.__yaExit = true; this.code = code; }
+}
+function __exit(code) {
+  // 不是错误：直接抛出，由入口处捕获并写入 process.exitCode（取低 8 位，与解释器 CLI 一致）。
+  throw new __YaExit(code);
+}
 
 let __inputBuf = __isNode ? Buffer.alloc(0) : null;
 let __inputEof = false;
@@ -379,6 +394,21 @@ function __writeFile(path, content) {
     const msg = e && e.message ? e.message : String(e);
     return __err(`写文件失败：${msg}`);
   }
+}
+function __appendFile(path, content) {
+  if (!__isNode) return __err("浏览器里不能直接读写本地文件");
+  try {
+    __fs.appendFileSync(path, content, "utf8");
+    return __ok(true);
+  } catch (e) {
+    const msg = e && e.message ? e.message : String(e);
+    return __err(`追加文件失败：${msg}`);
+  }
+}
+function __envGet(name) {
+  if (!__isNode) return __enum("Option", "None", []);
+  const found = process.env[name];
+  return found === undefined ? __enum("Option", "None", []) : __enum("Option", "Some", [found]);
 }
 function __random() { return Math.random(); }
 function __abort(message, site) {
@@ -934,6 +964,8 @@ class _JsEmitter:
             "  if (e instanceof __YaFault) {",
             "    __emit(__renderFault(e.diag), true);",
             "    if (__isNode) process.exitCode = 1;",
+            "  } else if (e && e.__yaExit === true) {",
+            "    if (__isNode) process.exitCode = Number(BigInt.asUintN(8, e.code));",
             "  } else {",
             "    throw e;",
             "  }",
@@ -991,6 +1023,8 @@ class _JsEmitter:
         site = self._site(node)
         if name == "print":
             return "((...a) => __print(a))"
+        if name == "print_err":
+            return "((...a) => __printErr(a))"
         if name == "input":
             return f"(() => __input({site}))"
         if name in ("abort", "panic"):
@@ -998,6 +1032,10 @@ class _JsEmitter:
         simple = {
             "read_file": "__readFile",
             "write_file": "__writeFile",
+            "append_file": "__appendFile",
+            "env_get": "__envGet",
+            "join_text": "__joinText",
+            "exit": "__exit",
             "random": "__random",
             "command_args": "__commandArgs",
             "time_now": "__timeNow",
@@ -1348,12 +1386,22 @@ class _JsEmitter:
             site = self._site(node)
             if name == "print":
                 return f"__print([{rendered}])"
+            if name == "print_err":
+                return f"__printErr([{rendered}])"
             if name == "input":
                 return f"__input({site})"
             if name == "read_file":
                 return f"__readFile({rendered})"
             if name == "write_file":
                 return f"__writeFile({rendered})"
+            if name == "append_file":
+                return f"__appendFile({rendered})"
+            if name == "env_get":
+                return f"__envGet({rendered})"
+            if name == "join_text":
+                return f"__joinText({rendered})"
+            if name == "exit":
+                return f"__exit({rendered})"
             if name == "random":
                 return "__random()"
             if name == "abort":

@@ -1,0 +1,111 @@
+# stdlib/path.ya —— 路径工具
+# 纯芽语言实现：只做文本处理，不访问文件系统，解释器与 JS 两端结果一致。
+# 约定：/ 与 \ 都算分隔符；所有返回值统一用 / 分隔。
+
+# 把反斜杠统一成 /
+fn unify(p: String) -> String {
+    p.replace("\\", "/")
+}
+
+# 最后一个 / 的下标，没有则返回 -1
+fn last_sep(s: String) -> Int {
+    var i = s.len() - 1
+    while i >= 0 {
+        if s.at(i) == "/" {
+            return i
+        }
+        i = i - 1
+    }
+    -1
+}
+
+# 去掉末尾多余的 /（单独的 / 保留）
+fn trim_trailing(s: String) -> String {
+    var end = s.len()
+    while end > 1 and s.at(end - 1) == "/" {
+        end = end - 1
+    }
+    s.slice(0, end)
+}
+
+# 是否绝对路径：以 / 开头，或 Windows 盘符根（C:/）
+pub fn is_absolute(p: String) -> Bool {
+    let s = unify(p)
+    if s.starts_with("/") {
+        return true
+    }
+    if s.len() >= 3 and s.at(1) == ":" and s.at(2) == "/" {
+        return true
+    }
+    false
+}
+
+# 拼接路径片段：空片段忽略；遇到绝对路径片段则从它重新开始；不产生重复的 /
+pub fn join(parts: List<String>) -> String {
+    var out = ""
+    for i in 0..parts.len() {
+        let part = unify(parts.get(i))
+        if part.len() == 0 {
+            continue
+        }
+        if is_absolute(part) {
+            out = part
+            continue
+        }
+        if out.len() == 0 or out.ends_with("/") {
+            out = out + part
+        } else {
+            out = out + "/" + part
+        }
+    }
+    out
+}
+
+# 目录部分：末尾带 / 时把它当成目录本身（a/b/ → a/b）；没有分隔符时返回 .
+pub fn dirname(p: String) -> String {
+    let s = unify(p)
+    if s.len() == 0 {
+        return ""
+    }
+    let idx = last_sep(s)
+    if idx == -1 {
+        return "."
+    }
+    if idx == 0 {
+        return "/"
+    }
+    if s.at(idx - 1) == ":" {
+        return s.slice(0, idx + 1)
+    }
+    trim_trailing(s.slice(0, idx))
+}
+
+# 文件名部分：去掉目录与末尾的 /
+pub fn basename(p: String) -> String {
+    let s = unify(p)
+    if s.len() == 0 {
+        return ""
+    }
+    let trimmed = trim_trailing(s)
+    let idx = last_sep(trimmed)
+    if idx == -1 {
+        return trimmed
+    }
+    trimmed.slice(idx + 1, trimmed.len())
+}
+
+# 扩展名（含点）：没有扩展名或以点开头的文件名返回空文本
+pub fn extname(p: String) -> String {
+    let name = basename(p)
+    var i = name.len() - 1
+    while i >= 0 {
+        if name.at(i) == "." {
+            if i == 0 {
+                return ""
+            }
+            return name.slice(i, name.len())
+        }
+        i = i - 1
+    }
+    ""
+}

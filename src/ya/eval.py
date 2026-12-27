@@ -20,6 +20,7 @@ v0.2 新增：
 from __future__ import annotations
 
 import math
+import os
 import random
 import re
 import sys
@@ -32,6 +33,18 @@ from typing import Any, Optional, TextIO
 from . import nodes as N
 from .diagnostics import CompileError, Diagnostic, RuntimeFault, Span
 from .regex_compat import REGEX_INVALID, translate_for_python
+
+
+class ExitRequest(Exception):
+    """exit(code) 触发的正常退出请求。
+
+    这不是错误：解释器立刻停止执行，由 CLI / REPL / 演练场把它换算成进程退出码
+    （取 code 的低 8 位，与 Node 端 process.exitCode 的行为一致）。
+    """
+
+    def __init__(self, code: int) -> None:
+        super().__init__(code)
+        self.code = int(code)
 
 # ---- 调用深度（解释器与 JS 后端共用同一上限与文案，见 docs/ERRORS.md E0708）----
 
@@ -270,9 +283,11 @@ class FnValue:
 
 
 class _Interpreter:
-    def __init__(self, out: TextIO, inp: TextIO, args: Optional[list[str]] = None) -> None:
+    def __init__(self, out: TextIO, inp: TextIO, args: Optional[list[str]] = None,
+                 err: Optional[TextIO] = None) -> None:
         self.out = out
         self.inp = inp
+        self.err = err if err is not None else sys.stderr
         self.args: list[str] = list(args or [])
         self.globals: dict[Sym, Any] = {}
         self.env: _Env = _Env([self.globals])
@@ -965,6 +980,10 @@ class _Interpreter:
                 text = " ".join(self._to_text(a) for a in values)
                 self.out.write(text + "\n")
                 return VOID
+        if name == "print_err":
+                text = " ".join(self._to_text(a) for a in values)
+                self.err.write(text + "\n")
+                return VOID
         if name == "input":
                 line = self.inp.readline()
                 if line == "":
@@ -986,6 +1005,25 @@ class _Interpreter:
                     return EnumValue("Result", "Ok", (True,))
                 except OSError as exc:
                     return EnumValue("Result", "Err", (f"写文件失败：{exc}",))
+        if name == "append_file":
+                path = Path(values[0])
+                try:
+                    with path.open("a", encoding="utf-8", newline="\n") as handle:
+                        handle.write(values[1])
+                    return EnumValue("Result", "Ok", (True,))
+                except OSError as exc:
+                    return EnumValue("Result", "Err", (f"追加文件失败：{exc}",))
+        if name == "env_get":
+                found = os.environ.get(values[0])
+                if found is None:
+                    return EnumValue("Option", "None")
+                return EnumValue("Option", "Some", (found,))
+        if name == "join_text":
+                parts, sep = values[0], values[1]
+                # 类型检查保证元素都是文本；这里仍按文本渲染兜底，与 JS 端 __joinText 对齐。
+                return sep.join(p if isinstance(p, str) else self._to_text(p) for p in parts)
+        if name == "exit":
+                raise ExitRequest(values[0])
         if name == "random":
                 return random.random()
         if name in ("HashMap", "Map"):
@@ -1291,20 +1329,24 @@ class _Interpreter:
 
 def new_interpreter(out: Optional[TextIO] = None,
                     inp: Optional[TextIO] = None,
-                    args: Optional[list[str]] = None) -> _Interpreter:
+                    args: Optional[list[str]] = None,
+                    err: Optional[TextIO] = None) -> _Interpreter:
     """创建一个可跨多次输入复用的求值器（REPL 会话用）。"""
     return _Interpreter(out if out is not None else sys.stdout,
                         inp if inp is not None else sys.stdin,
-                        args=args)
+                        args=args,
+                        err=err if err is not None else sys.stderr)
 
 
 def evaluate_function(program: N.Program, fn_name: str, out: Optional[TextIO] = None,
                       inp: Optional[TextIO] = None,
-                      args: Optional[list[str]] = None) -> None:
+                      args: Optional[list[str]] = None,
+                      err: Optional[TextIO] = None) -> None:
     """在新的解释器状态中调用指定无参函数（供 ya test 隔离执行独立测试用例）。"""
     interp = _Interpreter(out if out is not None else sys.stdout,
                           inp if inp is not None else io.StringIO(""),
-                          args=args)
+                          args=args,
+                          err=err if err is not None else sys.stderr)
     for fn in program.items:
         if isinstance(fn, N.FnDecl) and getattr(fn, "sym", None) is not None:
             interp.functions[fn.name] = fn.sym
@@ -1327,10 +1369,12 @@ def evaluate_function(program: N.Program, fn_name: str, out: Optional[TextIO] = 
 
 def evaluate(program: N.Program, out: Optional[TextIO] = None,
              inp: Optional[TextIO] = None,
-             args: Optional[list[str]] = None) -> Any:
+             args: Optional[list[str]] = None,
+             err: Optional[TextIO] = None) -> Any:
     """执行类型检查后的程序（调用 main），返回 main 的返回值或 None。"""
     interp = _Interpreter(out if out is not None else sys.stdout,
                           inp if inp is not None else sys.stdin,
-                          args=args)
+                          args=args,
+                          err=err if err is not None else sys.stderr)
     interp.run_program(program)
     return None

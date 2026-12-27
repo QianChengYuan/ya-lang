@@ -80,13 +80,9 @@ pub fn to_float(s: String) -> Result<Float, String> {
 }
 
 # 用分隔符把文本列表拼成一段文本
+# 底层走内建 join_text：先收集、再一次性拼接，整体 O(n)，
+# 不要在循环里用 out = out + 片段 反复拼接（那是 O(n²)）。
+# 需要「构建器」时：var parts: List<String> = []，循环里 parts.push(片段)，最后 join(parts, "")。
 pub fn join(items: List<String>, sep: String) -> String {
-    var out = ""
-    for i in 0..items.len() {
-        if i > 0 {
-            out = out + sep
-        }
-        out = out + items.get(i)
-    }
-    out
+    join_text(items, sep)
 }

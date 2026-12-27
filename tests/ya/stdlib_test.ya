@@ -1,4 +1,4 @@
-# tests/ya/stdlib_test.ya —— 标准库六个模块的断言测试
+# tests/ya/stdlib_test.ya —— 标准库七个模块的断言测试
 # 运行：ya test 或 ya run tests/ya/stdlib_test.ya
 
 use stdlib.text
@@ -6,6 +6,7 @@ use stdlib.math
 use stdlib.list
 use stdlib.map
 use stdlib.io
+use stdlib.path
 use stdlib.test
 
 fn test_text() {
@@ -40,6 +41,13 @@ fn test_text() {
     let parts = text.split("苹果,香蕉,梨", ",")
     test.assert_eq_int(parts.len(), 3, "text.split 长度")
     test.assert_eq_string(text.join(parts, "｜"), "苹果｜香蕉｜梨", "text.join")
+    test.assert_eq_string(join_text(parts, "｜"), "苹果｜香蕉｜梨", "join_text")
+    test.assert_eq_string(join_text([], "｜"), "", "join_text 空列表")
+    var pieces: List<String> = []
+    for i in 0..3 {
+        pieces.push("段{i}")
+    }
+    test.assert_eq_string(text.join(pieces, ""), "段0段1段2", "文本构建器写法")
 }
 
 fn test_math() {
@@ -127,6 +135,44 @@ fn test_io() {
         Ok(_) => test.fail("io.read_text 应该返回 Err")
         Err(_) => print("io.read_text 正确返回 Err")
     }
+    match io.append_text(path, "追加一行\n") {
+        Ok(ok) => test.assert_true(ok, "io.append_text")
+        Err(reason) => test.fail("io.append_text 不该失败：{reason}")
+    }
+    match io.read_text(path) {
+        Ok(content) => test.assert_eq_string(content, "芽语言文件读写\n追加一行\n", "io.append_text 内容")
+        Err(reason) => test.fail("io.read_text 不该失败：{reason}")
+    }
+    match io.append_text("tests/ya/no_such_dir/a.txt", "x") {
+        Ok(_) => test.fail("io.append_text 应该返回 Err")
+        Err(_) => print("io.append_text 正确返回 Err")
+    }
+    match io.env("YA_LANG_TEST_ENV_MISSING") {
+        Some(_) => test.fail("io.env 应该返回 None")
+        None => print("io.env 正确返回 None")
+    }
+}
+
+fn test_path() {
+    test.assert_eq_string(path.join(["a", "b", "c.txt"]), "a/b/c.txt", "path.join")
+    test.assert_eq_string(path.join(["a/", "b", "", "c"]), "a/b/c", "path.join 去重分隔符")
+    test.assert_eq_string(path.join(["a", "/abs", "c"]), "/abs/c", "path.join 绝对路径重置")
+    test.assert_eq_string(path.join(["a\\b", "c"]), "a/b/c", "path.join 反斜杠")
+    test.assert_eq_string(path.join([]), "", "path.join 空列表")
+    test.assert_eq_string(path.dirname("a/b/c.txt"), "a/b", "path.dirname")
+    test.assert_eq_string(path.dirname("a/b/"), "a/b", "path.dirname 末尾斜杠")
+    test.assert_eq_string(path.dirname("a"), ".", "path.dirname 无分隔符")
+    test.assert_eq_string(path.dirname("/a"), "/", "path.dirname 根目录")
+    test.assert_eq_string(path.dirname("C:/a/b"), "C:/a", "path.dirname 盘符")
+    test.assert_eq_string(path.basename("a\\b\\c.txt"), "c.txt", "path.basename")
+    test.assert_eq_string(path.basename("a/b/"), "b", "path.basename 末尾斜杠")
+    test.assert_eq_string(path.basename("/"), "", "path.basename 根目录")
+    test.assert_eq_string(path.extname("a/b/c.tar.gz"), ".gz", "path.extname")
+    test.assert_eq_string(path.extname(".gitignore"), "", "path.extname 点开头")
+    test.assert_eq_string(path.extname("noext"), "", "path.extname 无扩展名")
+    test.assert_true(path.is_absolute("/tmp"), "path.is_absolute 斜杠开头")
+    test.assert_true(path.is_absolute("C:/tmp"), "path.is_absolute 盘符")
+    test.assert_false(path.is_absolute("tmp"), "path.is_absolute 相对路径")
 }
 
 fn main() {
@@ -135,5 +181,6 @@ fn main() {
     test_list()
     test_map()
     test_io()
-    print("标准库六个模块全部测试通过！")
+    test_path()
+    print("标准库七个模块全部测试通过！")
 }

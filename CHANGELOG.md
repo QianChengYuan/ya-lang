@@ -4,6 +4,12 @@
 
 ## 未发布（按新用户体验建议顺序修复）
 
+- P2 文本拼接与 IO 扩展（按 `docs/REVIEW.md` 第 3、7 节推进，解释器与 JS 后端双端实现，新增 `tests/test_v15.py` 12 项双后端差分回归）：
+  - **文本一次性拼接**：新增内建 `join_text(parts: List<String>, sep: String) -> String`（元素按文本渲染后一次拼好，整体 O(n)）；`stdlib.text.join` 与 `stdlib.list.join_strings` 改为直接委托给它，不再在循环里 `out = out + ...`。需要「字符串构建器」时用 `var parts: List<String> = []` 循环 `parts.push(片段)`、最后 `text.join(parts, "")`；不引入新的内建类型。
+  - **IO 补齐**：新增内建 `print_err(...)`（与 `print` 同格式但写标准错误）、`append_file(path, content) -> Result<Bool, String>`（追加写，文件不存在时创建，失败给 `Err(原因)`）、`env_get(name) -> Option<String>`（没有该变量为 `None`，浏览器里恒为 `None`）、`exit(code: Int) -> Never`（立即结束程序、后续语句不执行；进程退出码取低 8 位，`exit(300)` → 44、`exit(-1)` → 255，解释器与 Node 产物一致）；`stdlib.io` 新增包装 `print_err_line` / `append_text` / `env` / `exit_program`；解释器新增可选 `err` 输出流，`ya run` / `ya test` / REPL / 演练场都已接好（`ya test` 里调用 `exit` 记为该用例失败，REPL 里调用 `exit` 结束会话并带回退出码）。
+  - **路径模块**：新增 `stdlib/path.ya`（纯芽语言实现、只做文本处理、不访问文件系统，两端结果一致）：`/` 与 `\` 都算分隔符、返回值统一用 `/`；提供 `join(parts)`（空片段忽略、遇到绝对路径片段重新开始、不产生重复 `/`）、`dirname`（`a/b/` → `a/b`、无分隔符 → `.`、根目录 → `/` 或 `C:/`）、`basename`、`extname`（含点；无扩展名或以点开头返回空文本）、`is_absolute`。
+  - **验收与文档**：`tests/test_v15.py` 12 项（`join_text` 取值与标准库委托、1000 段构建器写法、内建作值与类型/个数诊断、`stdlib.path` 全部取值、`print_err` 只写 stderr、追加写与读回、`env_get`、退出码与低 8 位、`ya test` 中 `exit` 记失败）双端逐字一致；`tests/ya/stdlib_test.ya` 扩到七个模块并新增 `path` 与 `append_text`/`env` 断言；全量 unittest 144 项（仅既有缺 `setuptools` 的 wheel 用例失败）、`ya fmt --check`（50 个文件）通过；文档同步 `docs/SPEC.md`（§5 内建函数表、§7 模块名、§9「P2 文本拼接与 IO 扩展」与未实现清单）、`docs/REVIEW.md`（第 3 节字符串拼接与 `stdlib.io` 行、第 5 节覆盖度、第 7 节 P2 行与下一步）、`docs/PLAN.md`（标准库清单、仓库结构、阶段表、§10）、`docs/GETTING_STARTED.md`（模块表与内建函数表）、`README.md`；`src/ya/lsp.py` 补齐新内建的签名与文档。
+
 - P2 机器可读诊断 `ya check --json`（按 `docs/REVIEW.md` 第 5、7 节推进，新增 `tests/test_v14.py` 5 项回归）：
   - **结构化输出**：`ya check [文件] --json` 把诊断以单个 JSON 对象打到标准输出（`version` / `ok` / `file` / `error_count` / `diagnostics`），每条诊断含 `code`、`severity`、`message`、`hint`、`path`、`line`、`column`、`length` 与 `related`（关联位置）；标准错误保持为空，退出码与文本模式一致（0 / 1）。
   - **命令行级错误统一**：找不到文件 `E0001`、非 UTF-8 `E0002`、没有项目入口或 `ya.toml` 配置问题 `E0003` 也以同样的诊断结构给出（`path` 为空、位置为 0）；入口解析与文件读取改为经由可替换的诊断输出通道（文本 / JSON），文本模式输出与退出码保持不变。

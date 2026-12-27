@@ -3,7 +3,7 @@
 **状态**：基于当前主干（v0.8.0 之后的未发布源码，2026-12-27）；文中每条结论均对照源码或实际运行验证
 **实测环境**：Python 3.13.16（解释器与类型检查器）、Node.js v22.23.2（`ya build` 产物）
 
-> **推进状态（2026-12-27 更新）**：**P0 五项、P1 七项已全部落地，P2 已落地两项（位运算 / `**` / 科学计数法字面量；`ya check --json`）**（已修复项在对应小节以「✅ 已落地」标注，复现用例保留作历史记录）。P0 实现与验收见 `CHANGELOG.md`「未发布」、`docs/SPEC.md` §9 的 Float 文本规则 / 正则公共子集 / JSON 嵌套深度上限 / 调用深度上限，以及自动差分测试 `tests/test_v11.py`（10 项）；P1 实现与验收见 `docs/SPEC.md` §9「P1 语言表达力补齐」、`tests/test_v12.py`（18 项双后端回归）与 380 行验收示例 `examples/13_word_freq.ya`（词频统计 + 排序输出，双端逐字一致）；P2-1 见 `docs/SPEC.md` §9「P2 数值运算与字面量补齐」与 `tests/test_v13.py`（13 项双后端回归），P2-3 见 `tests/test_v14.py`（5 项 `ya check --json` 回归）。P2 其余条目与 P3 尚未开始，排期见第 7 节。
+> **推进状态（2026-12-27 更新）**：**P0 五项、P1 七项已全部落地，P2 已落地三项（位运算 / `**` / 科学计数法字面量；`ya check --json`；文本拼接与 IO 扩展）**（已修复项在对应小节以「✅ 已落地」标注，复现用例保留作历史记录）。P0 实现与验收见 `CHANGELOG.md`「未发布」、`docs/SPEC.md` §9 的 Float 文本规则 / 正则公共子集 / JSON 嵌套深度上限 / 调用深度上限，以及自动差分测试 `tests/test_v11.py`（10 项）；P1 实现与验收见 `docs/SPEC.md` §9「P1 语言表达力补齐」、`tests/test_v12.py`（18 项双后端回归）与 380 行验收示例 `examples/13_word_freq.ya`（词频统计 + 排序输出，双端逐字一致）；P2-1 见 `docs/SPEC.md` §9「P2 数值运算与字面量补齐」与 `tests/test_v13.py`（13 项双后端回归），P2-3 见 `tests/test_v14.py`（5 项 `ya check --json` 回归），P2-2 见 `docs/SPEC.md` §9「P2 文本拼接与 IO 扩展」与 `tests/test_v15.py`（12 项双后端回归）。P2 其余条目与 P3 尚未开始，排期见第 7 节。
 
 > 本文是「如果有人要拿芽语言写真实程序，会在哪里卡住」的评审记录，用于排期与验收，不改变现有规范口径。
 > 对应规范见 [SPEC.md](SPEC.md)，报错规则见 [ERRORS.md](ERRORS.md)，暂缓点子见 [FUTURE.md](../FUTURE.md)。
@@ -18,7 +18,8 @@
 - **✅ P0 已落地**：第 1 节的递归崩溃、Float 文本漂移、正则方言与英文报错、递归标准库深度崩溃均已修复，并补上双后端自动差分测试（`tests/test_v11.py`）。
 - **✅ P1 已落地（2026-12-27）**：第 2、3 节列出的表达力短板已补齐——嵌套模式 + guard + 记录解构、下标与复合赋值、`for` 遍历 `String`/`HashMap`/`HashSet`、lambda 参数按期望类型推断（单条 `E0309` 不级联）、显式泛型实参 `id<Int>(3)`、`stdlib.list` 泛型高阶函数与 `xs.sort()/sort_by()`、`stdlib.test` 的泛型断言与 Float 近似比较；验收程序 `examples/13_word_freq.ya`（380 行）无需绕路且在双后端逐字一致，回归见 `tests/test_v12.py`（18 项）。
 - **✅ P2-1 已落地（2026-12-27）**：位运算 `& | ^`、移位 `<< >>`、幂 `**`、科学计数法字面量与对应复合赋值已补齐（只用于 `Int` 的位运算与移位、64 位范围检查、移位位数 0～63、`**` 右结合且紧于一元负号、新增 `E0710`/`E0711`/`E0712`），嵌套泛型 `List<List<Int>>` 与 `>>` 词法兼容，回归见 `tests/test_v13.py`（13 项双后端差分）。
-- **✅ P2-3 已落地（2026-12-27）**：`ya check --json` 把诊断以单个 JSON 对象打到标准输出（含错误码、位置、提示与关联位置），标准错误保持为空、退出码与文本模式一致，命令行级错误 `E0001`/`E0003` 也走同一结构，回归见 `tests/test_v14.py`（5 项）。当前短板只剩 P2 其余条目（字符串构建器/IO/LSP 重构能力/依赖范围等）与 P3。
+- **✅ P2-3 已落地（2026-12-27）**：`ya check --json` 把诊断以单个 JSON 对象打到标准输出（含错误码、位置、提示与关联位置），标准错误保持为空、退出码与文本模式一致，命令行级错误 `E0001`/`E0003` 也走同一结构，回归见 `tests/test_v14.py`（5 项）。
+- **✅ P2-2 已落地（2026-12-27）**：内建 `join_text` 一次性拼接文本列表（`stdlib.text.join` / `stdlib.list.join_strings` 改为委托，循环拼接的 O(n²) 消失；「构建器」用 `List<String>` + `push` + 一次 `join` 表达），IO 补 `print_err`（stderr）、`append_file`（追加写）、`env_get`（环境变量）、`exit(code)`（退出码取低 8 位，两端一致），并新增纯芽语言实现的 `stdlib.path`（`join`/`dirname`/`basename`/`extname`/`is_absolute`），回归见 `tests/test_v15.py`（12 项双后端差分）。当前短板只剩 P2 其余条目（内建类型 `impl`/LSP 重构能力/依赖范围等）与 P3。
 - 第 6 节列出**不建议改动**的取舍：无 `null`、无隐式转换、无异常、无运算符重载、无继承、无宏、`Int` 溢出报错。问题不在取舍本身，而在围绕它们的最小完整工具集尚未补齐。
 
 ---
@@ -103,10 +104,10 @@ fn main() { print(down(200)) }
 
 - **✅ 高阶集合算法已补齐（2026-12-27）**：`stdlib/list.ya` 新增泛型 `map`/`filter`/`reduce`/`for_each`/`any`/`all`/`find`/`find_index`/`count`/`reverse`/`sort_by`，内建列表方法新增 `xs.sort()`（`Int`/`Float`/`String` 升序）与 `xs.sort_by(cmp)`（稳定排序，返回新列表不改原列表）；lambda 参数由期望类型推断，双后端顺序与文案一致。`stdlib/list.ya` 原有的 `sum_int`/`max_int`/`contains_string` 等具体类型函数保留。
 - **集合种类少**：`HashMap` 键与 `HashSet` 元素只限 `Int`/`Float`/`Bool`/`String`（记录/枚举做键报 `E0302`）；无有序映射、双端队列、堆；`for` 迭代协议已支持 `String`/`HashMap`/`HashSet`（见 §2），独立的迭代器对象仍无。
-- **字符串无构建器**：不可变且 `+` 在循环里是 O(n²)；`stdlib.text.join`、`stdlib.list.join_strings` 自身就是循环拼接；无格式化宽度/精度控制，无多行字符串与 raw 字符串。
+- **✅ 字符串拼接已优化（2026-12-27，P2-2）**：新增内建 `join_text(parts, sep)`，`stdlib.text.join` 与 `stdlib.list.join_strings` 改为委托给它（先收集、一次性拼接，整体 O(n)），「构建器」用 `var parts: List<String> = []` + `push` + 一次 `join` 表达；仍无格式化宽度/精度控制，无多行字符串与 raw 字符串。
 - **✅ `stdlib.test` 已补常用断言（2026-12-27）**：在原有 `assert_true/assert_false/assert_eq_int/assert_eq_string/assert_eq_bool` 之外新增 `assert_eq_float`、`assert_within(actual, expected, eps, what)`、`assert_almost_eq`（默认误差 1e-6，NaN 一律不通过）、泛型 `assert_some<T>`、`assert_ok<T, E>`、`assert_all<T>`；仍无「任意类型相等」的通用断言（语言暂无通用相等约束）与列表/记录/枚举的专用渲染比较，`ya test` 仍无过滤、无 setup/teardown。
 - **`stdlib.time` 只有 `now`/`now_ms`/`elapsed_ms`**：无日期分解、格式化、时区、`sleep`、单调时钟。
-- **`stdlib.io` 只有整文件 `read_file`/`write_file`**：无追加、按行流式读、stderr、退出码控制、环境变量、目录与路径操作。
+- **✅ `stdlib.io` 已补 stderr/追加/环境变量/退出码（2026-12-27，P2-2）**：新增内建 `print_err`、`append_file`、`env_get`、`exit(code)` 与包装 `print_err_line`/`append_text`/`env`/`exit_program`，路径操作由新增的 `stdlib.path`（`join`/`dirname`/`basename`/`extname`/`is_absolute`，纯文本处理、两端一致）提供；仍无按行流式读、目录遍历与文件系统元信息。
 - **无网络、进程、命令行选项解析**（`stdlib.args` 仅 `all`/`len`/`get`/`has_flag`/`value`）。
 - **`stdlib.json` 是 `.ya` 手写递归下降**：跑在解释器上性能受限，且受 1.1 的递归上限影响。
 
@@ -128,7 +129,7 @@ fn main() { print(down(200)) }
 - **REPL 无历史记录、无 Tab 补全**（FUTURE 已记）。
 - **CI 接口**：✅ `ya check --json` 已落地（2026-12-27）——把诊断以单个 JSON 对象打到标准输出（`version`/`ok`/`file`/`error_count`/`diagnostics`，每条诊断含 `code`/`severity`/`message`/`hint`/`path`/`line`/`column`/`length`/`related`），标准错误保持为空、退出码与文本模式一致，命令行级错误 `E0001`/`E0003` 也走同一结构；回归见 `tests/test_v14.py`（5 项）。仍无 `ya test --json`、无 SARIF 输出、无基线对比。
 - **发版口径割裂**：README 自述主干 20 余项新特性（字面量 `match`、`?`、闭包、trait/泛型、HashMap/HashSet、json/regex/time/args 等）均未进入 `0.8.0` wheel，用户 `pip install` 得到的版本与文档描述的版本不一致。
-- **覆盖度**：全量 132 项 unittest（含 `tests/test_v11.py` 10 项 P0 差分、`tests/test_v12.py` 18 项 P1 差分、`tests/test_v13.py` 13 项 P2-1 差分与 `tests/test_v14.py` 5 项 `ya check --json` 回归）+ 黄金快照，较评审时（86 项）有所增厚，但相对约一万多行的编译器与双后端仍偏薄；非编辑安装 wheel 用例依赖本机有 `setuptools`（缺该构建依赖的环境会报 `BackendUnavailable`）。
+- **覆盖度**：全量 144 项 unittest（含 `tests/test_v11.py` 10 项 P0 差分、`tests/test_v12.py` 18 项 P1 差分、`tests/test_v13.py` 13 项 P2-1 差分、`tests/test_v14.py` 5 项 `ya check --json` 回归与 `tests/test_v15.py` 12 项 P2-2 差分）+ 黄金快照，较评审时（86 项）有所增厚，但相对约一万多行的编译器与双后端仍偏薄；非编辑安装 wheel 用例依赖本机有 `setuptools`（缺该构建依赖的环境会报 `BackendUnavailable`）。
 
 ---
 
@@ -152,10 +153,10 @@ fn main() { print(down(200)) }
 | ------ | ---- | -------- |
 | **P0** | ✅ **已全部落地（2026-12-27）**：1. 调用深度上限 1000 层 + 统一中文 `E0708`；2. `stdlib.json` `parse`/`stringify` 128 层深度上限返回中文 `Err`；3. Float→文本与文本→Float 两端统一 + `E0709`；4. regex 公共子集与中文错误统一；5. `tests/test_v11.py` 双后端自动差分测试（10 项） | 已验收：复现用例不再出现 Python/JS 原生堆栈或英文错误；边界与随机程序两端退出码/stdout/stderr 逐字一致 |
 | **P1** | ✅ **已全部落地（2026-12-27）**：1. `stdlib/list.ya` 泛型高阶函数 `map/filter/reduce/for_each/any/all/find/find_index/count/reverse/sort_by` + 内建 `xs.sort()`/`xs.sort_by(cmp)`（稳定）；2. 迭代协议：`for` 支持 `String`/`HashMap`/`HashSet`（有序，双端一致）；3. lambda 参数按期望类型推断，缺标注一次列全并只报一条 `E0309`（不再级联 `E0302`）；4. 下标 `xs[i]`/`s[i]` 与复合赋值 `+= -= *= /= %=`（含越界双端一致）；5. 嵌套模式（构造器/记录/列表/字面量）+ `if` 守卫 + `let` 记录解构，穷尽性按模式矩阵逐层检查，守卫不计覆盖；6. 显式泛型实参 `id<Int>(3)`、`list.map<Int, Int>(...)` 及误用诊断（`E0302`/`E0309`/`E0304`）；7. `stdlib.test` 补 `assert_eq_float/assert_within/assert_almost_eq/assert_some/assert_ok/assert_all` | 已验收：`examples/13_word_freq.ya`（380 行词频统计 + 排序输出，含 HashMap/HashSet/字符串遍历、高阶函数与排序、嵌套模式与守卫、记录解构、显式泛型实参、stdlib.test 自检）解释器与 Node 产物退出码/stdout/stderr 逐字一致；`tests/test_v12.py` 18 项双后端差分回归通过 |
-| **P2** | ✅ **位运算、`**`、科学计数法字面量已落地（2026-12-27）**（含 `**= &= |= ^= <<= >>=` 与 `E0710`/`E0711`/`E0712`，回归见 `tests/test_v13.py` 13 项）；✅ **`ya check --json` 已落地（2026-12-27）**（机器可读诊断，回归见 `tests/test_v14.py` 5 项）；**待做**：字符串构建器或 join 优化；IO 补 stderr/退出码/追加/环境变量/路径；内建类型 `impl`；LSP 补 rename/references/formatting/documentSymbol；REPL 历史与补全；依赖版本范围 + lockfile；发版纳入主干特性 | 编辑器内可完成「改名、找引用、保存即格式化」；依赖可声明版本范围并可复现安装 |
+| **P2** | ✅ **位运算、`**`、科学计数法字面量已落地（2026-12-27）**（含 `**= &= |= ^= <<= >>=` 与 `E0710`/`E0711`/`E0712`，回归见 `tests/test_v13.py` 13 项）；✅ **`ya check --json` 已落地（2026-12-27）**（机器可读诊断，回归见 `tests/test_v14.py` 5 项）；✅ **文本拼接与 IO 扩展已落地（2026-12-27）**（内建 `join_text` 一次性拼接 + `print_err`/`append_file`/`env_get`/`exit` + 新增 `stdlib.path`，回归见 `tests/test_v15.py` 12 项）；**待做**：内建类型 `impl`；LSP 补 rename/references/formatting/documentSymbol；REPL 历史与补全；依赖版本范围 + lockfile；发版纳入主干特性 | 编辑器内可完成「改名、找引用、保存即格式化」；依赖可声明版本范围并可复现安装 |
 | **P3** | 调试器（DAP）、字节码或单态化、trait 对象、`Decimal`、模块 `as`/选择性导入/重导出、模块级常量 | 按真实用户反馈逐项评估 |
 
-**下一步建议**：P2-1 与 P2-3 已验收，继续按第 7 节推进 P2 剩余条目——① 字符串构建器 / `join` 优化（循环拼接 O(n²) 是当前高频痛点）与 IO 补 `stderr`/退出码/追加/环境变量/路径；② LSP 补 rename/references/formatting/documentSymbol，并顺带补齐 LSP 对 P1/P2 新语法（下标、复合赋值、新模式、`sort/sort_by`、新 `for` 迭代类型、位运算与 `**`）的语义支持；③ 内建类型 `impl`、依赖版本范围 + lockfile。验收仍沿用双后端差分测试（`run_both_same`）逐项加回归。
+**下一步建议**：P2-1、P2-2 与 P2-3 已验收，继续按第 7 节推进 P2 剩余条目——① LSP 补 rename/references/formatting/documentSymbol，并顺带补齐 LSP 对 P1/P2 新语法（下标、复合赋值、新模式、`sort/sort_by`、新 `for` 迭代类型、位运算与 `**`、新内建 `join_text`/`print_err`/`append_file`/`env_get`/`exit` 与 `stdlib.path`）的语义支持；② 内建类型 `impl`；③ 依赖版本范围 + lockfile；④ 发版把主干特性纳入版本。验收仍沿用双后端差分测试（`run_both_same`）逐项加回归。
 
 ---
 

@@ -17,7 +17,7 @@ from typing import Any, TextIO
 from . import nodes as N
 from .check import new_checker
 from .diagnostics import CompileError, RuntimeFault, Span, render
-from .eval import VOID, new_interpreter
+from .eval import VOID, ExitRequest, new_interpreter
 from .lex import tokenize
 from .modules import Module, Session, load_import, tag_nodes
 from .parse import parse_repl
@@ -76,6 +76,7 @@ class ReplSession:
         self.out = out if out is not None else sys.stdout
         self.inp = inp if inp is not None else sys.stdin
         self.err = err if err is not None else sys.stderr
+        self.pending_exit: int | None = None
         self.types: dict[str, Any] = {}
         self.functions: dict[str, Any] = {}
         self.imports: dict[str, Module] = {}
@@ -85,7 +86,7 @@ class ReplSession:
         module = self._new_module("", [])
         self.resolver = new_resolver(module)
         self.checker = new_checker(module)
-        self.interpreter = new_interpreter(self.out, self.inp)
+        self.interpreter = new_interpreter(self.out, self.inp, err=self.err)
         self.session = Session(None)
 
     def reset(self) -> None:
@@ -186,6 +187,9 @@ class ReplSession:
                 value = self.interpreter.run_item(item)
                 if isinstance(item, N.ExprStmt) and value is not VOID:
                     self.out.write(self.interpreter.format_value(value) + "\n")
+        except ExitRequest as req:
+            # exit(code)：结束整个会话，退出码由 run() 交给 CLI。
+            self.pending_exit = req.code
         except (RuntimeFault, CompileError) as err:
             self._restore(snap)
             self._show(err, module, source)
@@ -252,7 +256,9 @@ class ReplSession:
                 continue
             self.execute(buffer)
             buffer = ""
-        return 0
+            if self.pending_exit is not None:
+                break
+        return 0 if self.pending_exit is None else (self.pending_exit & 0xFF)
 
 
 def run_repl(out: TextIO | None = None, inp: TextIO | None = None,

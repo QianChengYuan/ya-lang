@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterator
 
 from .diagnostics import CompileError, RuntimeFault, render
-from .eval import evaluate
+from .eval import ExitRequest, evaluate
 from .fmt import format_source
 from .modules import compile_entry
 
@@ -147,8 +147,13 @@ def _execute(source: str, stdin: str, workdir: Path | str | None,
             }
         out = _RecordingOut()
         try:
-            evaluate(module.program, out=out,
+            evaluate(module.program, out=out, err=out,
                      inp=_InteractiveStdin(stdin, out, ask_input, echo_input))
+        except ExitRequest as req:
+            return {
+                "ok": True, "stage": "run", "code": req.code & 0xFF,
+                "stdout": out.getvalue(), "stderr": "",
+            }
         except (CompileError, RuntimeFault) as err:
             return {
                 "ok": False, "stage": "run", "code": 1,

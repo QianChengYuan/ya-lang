@@ -256,7 +256,7 @@ fn main() {
 - 程序入口约定为 `main` 函数，所在文件由 `ya.toml` 的 `entry` 指定。
 - 依赖与版本写在 `ya.toml` 里；支持本地路径依赖、本地芽圃目录（`YA_NURSERY`）以及 v0.8 落地的静态芽圃远程拉取（`[registry].url` + sha256 校验 + 本地缓存 + `ya fetch`/`ya pack`），均为精确版本匹配；语义化版本范围留待 v1.0 之后。
 
-### 3.7 标准库清单（v0.3 首批六个 + 主干新增四个）
+### 3.7 标准库清单（v0.3 首批六个 + 主干新增五个）
 
 | 模块（英文名） | 内容 | 为什么要它 |
 | ---- | ---- | ---------- |
@@ -264,7 +264,8 @@ fn main() {
 | `list` 列表 | 整数求和/最值/查找/删除/反转，字符串查找/拼接；另配合列表内建方法 `len/get/push/set/remove_at/contains` | 最常用的数据容器 |
 | `map` 映射 | `StrIntMap`（String 键 → Int 值）的增、删、查、覆盖、键值列表；不可变拷贝语义 | 轻量词表、计数类小工具 |
 | `math` 数学 | 绝对值、最值、floor/ceil、平方根（Result）、幂、随机小数/整数、clamp | 做题和小游戏需要 |
-| `io` 输入输出 | 读写文本文件（Result）等 | 让程序能和外部文件交互 |
+| `io` 输入输出 | 读写/追加文本文件（Result）、读一行输入、写标准错误、读环境变量、退出码 | 让程序能和外部文件与进程环境交互 |
+| `path` 路径 | `join`/`dirname`/`basename`/`extname`/`is_absolute`（纯文本处理，`/` 与 `\` 都算分隔符，返回值统一用 `/`） | 处理文件路径不必自己切字符串 |
 | `test` 测试 | `assert_eq_int`/`assert_eq_string`/`assert_true`/`assert_false`/`fail` 等断言 | 普通人也能给自己的程序写检查 |
 | `args` 参数 | `all`/`len`/`get`/`has_flag`/`value` 读取命令行参数（`ya run 文件.ya -- 参数...` 与 Node 产物透传） | 写实用 CLI 绕不开 |
 | `json` 数据 | `Json` 类型体系（null/bool/int/float/string/array/object）与 `parse`/`stringify`/构造/读取函数，错误用 `Result` | 与外部数据交换的标准格式 |
@@ -348,7 +349,7 @@ ya-lang/
 │   ├── repl.py           # 交互式 REPL
 │   └── cli.py            # 命令行入口
 ├── tools/                # build_site.py（网站/演练场构建）与 check_docs.py（文档口径检查）
-├── stdlib/               # 十个 .ya 标准库模块（text/list/map/math/io/test/args/json/regex/time，打包为 ya.stdlib 子包数据）
+├── stdlib/               # 十一个 .ya 标准库模块（text/list/map/math/io/path/test/args/json/regex/time，打包为 ya.stdlib 子包数据）
 ├── examples/             # 12 个示例程序（单词本、浏览器交互小费等）
 ├── tests/                # unittest、黄金快照、ya test 断言与 test_v09.py/test_v10.py 新特性回归
 ├── pyproject.toml        # 打包（含 ya.stdlib 包数据）与 ya 命令入口
@@ -428,6 +429,7 @@ url = "https://qianchengyuan.github.io/ya-lang/nursery/index.json"
 | 主干（未发布） | 未发版 | P1 语言表达力补齐（`docs/REVIEW.md` 第 2、7 节） | 下标与复合赋值 `+= -= *= /= %=`；`for` 遍历 `String`/`HashMap`/`HashSet`；`stdlib.list` 泛型高阶函数与 `xs.sort()/sort_by(cmp)`；lambda 期望类型推断；嵌套模式 + guard + `let` 记录解构；显式泛型实参 `id<Int>(3)`；`stdlib.test` 补 `assert_eq_float/assert_within/assert_almost_eq/assert_some/assert_ok/assert_all`；验收示例 `examples/13_word_freq.ya`（380 行）与 `tests/test_v12.py` 18 项双后端回归 | 380 行词频统计 + 排行榜示例无需绕路，解释器与 Node 产物退出码/stdout/stderr 逐字一致；`tests/test_v12.py` 全过、`ya fmt --check` 与 `tools/check_docs.py` 通过 |
 | 主干（未发布） | 未发版 | P2 数值运算与字面量补齐（`docs/REVIEW.md` 第 2、7 节） | 位运算 `& \| ^`、移位 `<< >>`（仅 `Int`，位数 0～63 否则 `E0712`，结果仍做 64 位检查）；幂 `**`（右结合、紧于一元负号；`E0710`/`E0711`/`E0701`/`E0702`）；科学计数法字面量 `1e16`/`1.5e-3`/`2E+10`；复合赋值 `**= &= \|= ^= <<= >>=`；嵌套泛型 `List<List<Int>>` 与 `>>` 词法兼容；`tests/test_v13.py` 13 项双后端回归 | 位图/哈希/协议解析可直接写位运算；`tests/test_v13.py` 全过、格式化幂等、全量 127 项 unittest 与 `tools/check_docs.py` 通过 |
 | 主干（未发布） | 未发版 | P2 机器可读诊断（`docs/REVIEW.md` 第 5、7 节） | `ya check [文件] --json` 输出结构化诊断（`version`/`ok`/`file`/`error_count`/`diagnostics`，每条含 `code`/`severity`/`message`/`hint`/`path`/`line`/`column`/`length`/`related`）；标准错误为空、退出码与文本模式一致；`E0001`/`E0002`/`E0003` 走同一结构；`tests/test_v14.py` 5 项回归 | CI 与编辑器可直接消费诊断；文本模式输出与退出码不变；全量 132 项 unittest 与 `tools/check_docs.py` 通过 |
+| 主干（未发布） | 未发版 | P2 文本拼接与 IO 扩展（`docs/REVIEW.md` 第 3、7 节） | 内建 `join_text(parts, sep)` 一次性拼接（`stdlib.text.join` / `stdlib.list.join_strings` 改为委托，告别循环 `+=` 的 O(n²)）；`print_err`（stderr）、`append_file`（追加写）、`env_get`（环境变量）、`exit(code)`（退出码取低 8 位，两端一致）；新增纯芽语言的 `stdlib.path`（`join`/`dirname`/`basename`/`extname`/`is_absolute`）；`tests/test_v15.py` 12 项双后端差分 | 拼文本不再需要手写循环；命令行程序能写 stderr、读环境变量、返回退出码；`tests/test_v15.py` 全过、全量 144 项 unittest 与 `ya fmt --check`（50 个文件）、`tools/check_docs.py` 通过 |
 | 6 成树 | v2.0 | 真正长大 | Rust 重写或自举、字节码虚拟机或原生后端、并发与异步、外部接口 | 至少有一个真实项目用芽语言写成并持续维护 |
 
 **每个阶段的固定动作**：开始前写「本阶段只做这几件事」；结束时发一个能运行的小版本、更新一次更新日志、把新点子记进 `FUTURE.md`。
@@ -515,7 +517,7 @@ tests/
 
 1. **公开与反馈入口先行**：仓库公开到 GitHub，配置 issue 模板；找 3～5 位种子用户照 `docs/GETTING_STARTED.md` 独立走完 `ya new` → `ya run` → `ya build` → 浏览器打开，记录卡点与改进建议（v1.0 验收要求至少 10 位真实用户连续使用一个月并提交 3 条以上建议）。
 2. **先降试用门槛，再写重型工具**：✅ v0.6 已落地基于 Pyodide 的浏览器在线演练场原型（`site/playground.html` + GitHub Pages 自动发布），陌生人无需安装 Python 即可在网页里运行、检查、格式化与分享代码。后续继续打磨试用体验（如编辑器高亮、演练场与入门教程联动）。
-3. **按真实反馈补「可依赖」能力**：✅ v0.7 已基于现有 Python 前端落地最小语言服务器（`ya lsp`：实时诊断、悬停、补全、定义跳转）与零依赖 VS Code 客户端；✅ v0.8 已落地简化版静态芽圃（`index.json` + zip 按精确版本远程拉取、sha256 与防穿越安全校验、本地缓存离线复用、`ya fetch`/`ya pack` 命令与 GitHub Pages 官方示例芽圃）；✅ 主干已补齐内建 `HashMap`/`HashSet`、`trait`/`impl` 与用户自定义泛型、函数值/闭包及 `json`/`regex`/`time`/`args` 标准库；✅ 主干 P0 一致性修复、P1 表达力补齐与 P2 数值运算补齐（位运算/移位/`**`/科学计数法字面量）均已落地（见 `docs/REVIEW.md`）。后续在 1.0 冻结前按 P2 继续打磨（接口动态分发、字符串构建器与 IO 扩展、LSP 重构能力、依赖版本范围等）；测试集按独立用例逐步扩展（当前 132 项，含 `test_v11.py` 10 项、`test_v12.py` 18 项、`test_v13.py` 13 项双后端差分与 `test_v14.py` 5 项 `ya check --json` 回归），同时保持双后端逐字比对。
+3. **按真实反馈补「可依赖」能力**：✅ v0.7 已基于现有 Python 前端落地最小语言服务器（`ya lsp`：实时诊断、悬停、补全、定义跳转）与零依赖 VS Code 客户端；✅ v0.8 已落地简化版静态芽圃（`index.json` + zip 按精确版本远程拉取、sha256 与防穿越安全校验、本地缓存离线复用、`ya fetch`/`ya pack` 命令与 GitHub Pages 官方示例芽圃）；✅ 主干已补齐内建 `HashMap`/`HashSet`、`trait`/`impl` 与用户自定义泛型、函数值/闭包及 `json`/`regex`/`time`/`args`/`path` 标准库；✅ 主干 P0 一致性修复、P1 表达力补齐、P2 数值运算补齐（位运算/移位/`**`/科学计数法字面量）、P2 机器可读诊断（`ya check --json`）与 P2 文本拼接/IO 扩展（`join_text`、`print_err`、`append_file`、`env_get`、`exit`、`stdlib.path`）均已落地（见 `docs/REVIEW.md`）。后续在 1.0 冻结前按 P2 继续打磨（接口动态分发、内建类型 `impl`、LSP 重构能力、依赖版本范围等）；测试集按独立用例逐步扩展（当前 144 项，含 `test_v11.py` 10 项、`test_v12.py` 18 项、`test_v13.py` 13 项、`test_v15.py` 12 项双后端差分与 `test_v14.py` 5 项 `ya check --json` 回归），同时保持双后端逐字比对。
 4. **冻结观察期**：功能齐备后发布 `v1.0-rc.1`，只修 bug 与文档歧义、不加特性，进入至少一个月的公开试用观察；达成第六节 v1.0 验收标准后再发布正式版。
 
 ---

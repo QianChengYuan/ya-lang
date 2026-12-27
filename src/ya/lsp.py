@@ -34,18 +34,28 @@ KEYWORDS = [
 
 BUILTIN_SIGNATURES: dict[str, tuple[str, list[str]]] = {
     "print": ("print(value, ...)", ["value（任意类型的可打印值）"]),
+    "print_err": ("print_err(value, ...)", ["value（任意类型的可打印值）"]),
     "input": ("input() -> String", []),
     "read_file": ("read_file(path: String) -> Result<String, String>", ["path: String"]),
     "write_file": ("write_file(path: String, content: String) -> Result<Bool, String>", ["path: String", "content: String"]),
+    "append_file": ("append_file(path: String, content: String) -> Result<Bool, String>", ["path: String", "content: String"]),
+    "env_get": ("env_get(name: String) -> Option<String>", ["name: String"]),
+    "exit": ("exit(code: Int) -> Never", ["code: Int"]),
+    "join_text": ("join_text(parts: List<String>, sep: String) -> String", ["parts: List<String>", "sep: String"]),
     "random": ("random() -> Float", []),
     "abort": ("abort(message: String) -> Never", ["message: String"]),
 }
 
 BUILTIN_DOCS = {
     "print": "print(...) — 打印内容到标准输出",
+    "print_err": "print_err(...) — 打印内容到标准错误（诊断、日志用）",
     "input": "input() -> String — 读取一行标准输入",
     "read_file": "read_file(path: String) -> Result<String, String> — 读取文本文件",
-    "write_file": "write_file(path: String, content: String) -> Result<Bool, String> — 写入文本文件",
+    "write_file": "write_file(path: String, content: String) -> Result<Bool, String> — 覆盖写入文本文件",
+    "append_file": "append_file(path: String, content: String) -> Result<Bool, String> — 追加写入文本文件",
+    "env_get": "env_get(name: String) -> Option<String> — 读取环境变量，没有则为 None",
+    "exit": "exit(code: Int) -> Never — 立即结束程序，退出码取低 8 位",
+    "join_text": "join_text(parts: List<String>, sep: String) -> String — 一次性拼接文本列表（O(n)，text.join 的底层实现）",
     "random": "random() -> Float — 生成 0 到 1 之间的随机小数",
     "abort": "abort(message: String) -> Never — 立即终止并报告断言/失败信息",
 }

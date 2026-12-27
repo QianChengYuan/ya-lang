@@ -24,7 +24,7 @@ from pathlib import Path
 
 from . import __version__
 from .diagnostics import CompileError, RuntimeFault, render
-from .eval import evaluate
+from .eval import ExitRequest, evaluate
 from .modules import compile_entry
 from .project import Project, ProjectError, create_project, find_project
 
@@ -259,6 +259,9 @@ def run_file(filename: str | None = None,
         extra = extra[1:]
     try:
         evaluate(module.program, out=sys.stdout, inp=sys.stdin, args=extra)
+    except ExitRequest as req:
+        # exit(code)：正常退出，退出码取低 8 位（与 Node 端 process.exitCode 一致）。
+        return req.code & 0xFF
     except (CompileError, RuntimeFault) as err:
         _print_error(err, path.name, source)
         return 1
@@ -487,7 +490,15 @@ def test_path(dirname: str | None = None) -> int:
                     continue
                 buf = io.StringIO()
                 try:
-                    evaluate_function(module.program, target_name, out=buf, inp=io.StringIO(""))
+                    evaluate_function(module.program, target_name, out=buf,
+                                      inp=io.StringIO(""), err=buf)
+                except ExitRequest as req:
+                    failed_names.append(label)
+                    print(f"失败：{label}", file=sys.stderr)
+                    if buf.getvalue():
+                        print(buf.getvalue().rstrip(), file=sys.stderr)
+                    print(f"  提示：用例调用了 exit({req.code}) 提前结束；测试里不要用 exit。",
+                          file=sys.stderr)
                 except (CompileError, RuntimeFault) as err:
                     failed_names.append(label)
                     print(f"失败：{label}", file=sys.stderr)

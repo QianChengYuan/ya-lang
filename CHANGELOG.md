@@ -4,6 +4,22 @@
 
 ## 未发布（按新用户体验建议顺序修复）
 
+- P1 语言表达力补齐（按 `docs/REVIEW.md` 第 7 节推进，解释器与 JS 后端双端实现，新增 `tests/test_v12.py` 18 项双后端差分回归与 380 行验收示例 `examples/13_word_freq.ya`）：
+  - **下标与复合赋值**：词法新增 `+= -= *= /= %=`；解析/检查/求值/JS 代码生成支持列表下标读写 `xs[i]` 与字符串只读下标 `s[i]`（嵌套 `matrix[i][j]`；越界分别报 `E0705`/`E0707`，赋字符串下标报 `E0301`，非左值目标报 `E0201`，`let` 变量报 `E0403`）；`a op= b` 等价 `a = a op b`；格式化器适配复合赋值与下标紧贴规则。
+  - **`for` 迭代协议**：`for` 新增遍历 `String`（逐个字符 `String`）、`HashMap`（按键的插入顺序）、`HashSet`（按首次插入顺序；解释器新增有序 `YaSet` 替代 Python `set`，与 JS 后端顺序一致），其他类型报 `E0301`。
+  - **高阶集合算法与排序**：`stdlib/list.ya` 追加泛型 `map/filter/reduce/for_each/any/all/find/find_index/count/reverse/sort_by`；内建列表方法新增 `xs.sort()`（`Int`/`Float`/`String` 升序，字符串按码点，返回新列表）与 `xs.sort_by(cmp)`（`fn(T, T) -> Int`，稳定排序，返回新列表，不改原列表）；lambda 参数由期望函数类型推断。
+  - **lambda 诊断**：缺类型参数一次性列出全部名字并只报一条 `E0309`（hint 给出标注/lambda 位置示例），不再级联 `E0302`；泛型调用中形参含未定类型变量（如 `assert_some(Some(42), ...)`）时，`Some`/`Ok`/`Err` 先按实参推断再统一绑定。
+  - **嵌套模式 + guard + `let` 解构**：`match` 支持任意层嵌套构造器/记录/列表/字面量模式、分支守卫 `模式 if 条件 => 体`（条件必须 Bool，守卫分支不计覆盖、绑定不泄漏）与顶层记录解构 `let Point { x, y } = p`（必须不可失败，否则 `E0312`；`let Some(v) = ...` 与 `let [a] = ...` 给出改用 `match` 的 `E0201` 专门提示）；穷尽性改为模式矩阵逐层展开（区分缺构造器与嵌套未覆盖），记录/列表可匹配；格式化器与 JS 代码生成（模式 IIFE、解构 `const t = ...`）同步。
+  - **显式泛型实参**：支持 `id<Int>(3)`、`id<List<Int>>([1, 2])`、`empty_list<Int>()` 与 `list.map<Int, Int>(...)`，只在 `<` 能解析为类型列表且 `>` 紧跟 `(` 时生效，否则仍按比较运算解析；数量不符报 `E0309`，非泛型函数/方法/构造器/函数值报 `E0302`，未知类型报 `E0304`；fmt 增加显式泛型实参与泛型名单 `HashMap`/`HashSet` 的紧贴渲染。
+  - **`stdlib.test` 断言补充**：新增 `assert_eq_float`、`assert_within`、`assert_almost_eq`（默认误差 1e-6，NaN 不通过）、泛型 `assert_some<T>`、`assert_ok<T, E>`、`assert_all<T>`，失败统一 `abort` 报 `E0706` 且双后端文案一致。
+  - **验收与文档**：新增 `examples/13_word_freq.ya`（380 行词频统计 + 排行榜：字符串/HashMap/HashSet 遍历、高阶函数与稳定排序、嵌套模式与守卫、记录解构、显式泛型实参、`stdlib.test` 自检，Py/Node 输出逐字一致）与 `tests/test_v12.py`（18 项：下标/复合赋值与越界、迭代协议、高阶函数与排序、lambda 诊断、模式/守卫/解构及 18 组错误诊断、显式泛型实参、`stdlib.test` 成败文案、验收示例、格式化幂等与重解析）；文档同步 `docs/SPEC.md` §9「P1 语言表达力补齐」、`docs/ERRORS.md`、`docs/REVIEW.md`（P1 标 ✅ 已落地并更新下一步）、`README.md`、`docs/PLAN.md`；旧测试 `test_v02.py`/`test_v09.py` 中「列表不可 match」的旧断言改为匹配函数值（列表/记录现已可 match）。
+- P0 正确性与双后端一致性（按 `docs/REVIEW.md` 第 1 节推进，新增 `tests/test_v11.py` 10 项双后端自动差分回归）：
+  - **调用深度上限统一**：解释器新增显式调用深度守卫（`_CallDepthGuard`，临时抬高 Python 栈上限并在退出时恢复），`run_program`/`evaluate`/函数调用/闭包调用都计入深度，上限 1000 层；超出时与 JS 后端统一报新错误码 `E0708`「函数调用的层数太深了（超过 1000 层）」四段式中文错误（不再漏出 Python `RecursionError` 堆栈；JS 后端由旧 `E0702` 改为 `E0708` 同文案）。`down(998)` 正常，`down(999)`、`down(1500)` 及局部函数递归 1200 层两端逐字一致。
+  - **Float 转文本两端统一**：新增 `format_float`（等价 Python `repr` 的最短往返规则：指数在 [-4, 16) 内用定点并补 `.0`，否则科学计数法且指数至少两位；`inf`/`-inf`/`nan`；`-0.0` 保留符号），JS 后端新增镜像 `__formatFloat` 并在 `__toText`/字符串插值/列表文本/`json.stringify` 统一使用；`"文本".to_float()` 与 `try_to_float()` 改走 `parse_float_text`（与 JS 同一正则：允许首尾空白、符号、小数点、指数，不接受下划线/`inf`/`nan` 文本）；`Float.to_int()` 遇无穷大/NaN 报新错误码 `E0709`（解释器与 JS 后端一致）。
+  - **正则公共子集与中文错误**：新增 `src/ya/regex_compat.py` 定义公共子集、统一中文错误常量与面向 Python `re` 的翻译（`(?<name>…)`→`(?P<name>…)`、`\k<name>`→`(?P=name)`、`$`→`\Z`、前置 `(?i)(?m)(?s)` 标志、拒绝后行断言/原子分组/条件分组/注释/占有量词/`\p{…}`/`\N{…}`/`\A`/`\Z`/内联标志分组与写在中间的标志）；JS 后端用镜像的 `__yaRegexPrepare` 做同样校验与翻译；两端引擎语法错误统一为 `正则表达式无效：写法有误，请检查括号、方括号与转义是否配对`，不再透传英文原文。
+  - **JSON 嵌套深度上限**：`stdlib/json.ya` 的 `parse` 跟踪深度、`render`/`stringify` 限制输出深度，上限 128 层（数组/对象各计一层）；超出时两端都返回 `Err("JSON 嵌套层数太深（最多支持 128 层）")`，400 层输入不再崩溃。
+  - **双后端自动差分测试**：`tests/test_v11.py` 用同一份源码分别跑解释器与 `ya build` 产物并逐字比对退出码/stdout/stderr，覆盖调用深度、JSON 深度（parse 与 stringify）、Float 固定用例与 200 个随机双精度、正则公共子集 33 个用例、3 轮随机 Int/Float/String 表达式程序（每轮 135 条输出）；`format_float` 另用 2000 个随机双精度对拍 Python `repr`。
+  - 文档同步：`docs/ERRORS.md` 增补 `E0708`/`E0709`；`docs/SPEC.md` §3.1 与 §9 补 Float 文本规则、正则公共子集、JSON 深度上限、调用深度上限；`docs/REVIEW.md` 第 1 节与排期表标注 P0 已落地；`stdlib/regex.ya` 头注释补充方言说明；README 主干说明与目录树补 `tests/test_v11.py`。
 - 语言表达力补齐（解释器、JS 后端、类型检查与 LSP 同步，新增 `tests/test_v10.py` 双后端回归）：
   - **接口与用户自定义泛型**：`trait` 接口声明（方法签名）、`impl Trait for Type` 接口实现与固有 `impl Type` 方法；泛型类型参数 `type Box<T> = { value: T }`、泛型 `impl<T> Box<T>`、泛型函数 `fn wrap<T>(v: T) -> Box<T>` 与 `where T: Show` 约束；调用处自动推断泛型实参；类型未实现接口、缺少 `where` 约束或实参无法推断时给出中文诊断（E0301 / E0309 等）。
   - **函数一等公民与闭包**：函数类型 `fn(Int) -> Int` 可作参数、返回值与变量标注；具名函数可作值（`let f = add`、`let g = make_adder(10)`）；支持 lambda 表达式 `fn(x: Int) -> Int { x * 2 }`、嵌套局部函数与闭包捕获外层变量；带字段枚举构造器也可当函数值（`let mk = Circle`）；非函数值调用（如 `x(2)`）编译期报错。

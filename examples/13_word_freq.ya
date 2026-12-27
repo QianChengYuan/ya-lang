@@ -1,0 +1,383 @@
+# 13_word_freq.ya —— 词频统计与排行榜（P1 验收小程序）
+# 考察点：
+# - 下标 xs[i] 与复合赋值 += -=
+# - for 遍历 String / List / HashMap / HashSet
+# - 高阶集合算法 list.map / filter / reduce / any / find / find_index / count / sort_by
+# - lambda 参数类型由期望类型推断
+# - 嵌套模式、分支守卫 if、记录解构 let WordStat { word, count } = ...
+# - 显式泛型实参 list.reduce<WordStat, Option<String>>(...)
+# - stdlib.test 的泛型断言与浮点近似比较
+# 用法：ya run examples/13_word_freq.ya
+#       或 ya build examples/13_word_freq.ya 后用 node 运行生成的 .mjs
+
+use stdlib.list
+use stdlib.test
+use stdlib.text
+
+type WordStat = {
+    word: String,
+    count: Int
+}
+
+type Token =
+    | Word(text: String)
+    | Num(text: String)
+
+type Tier =
+    | Hot(inner: WordStat)
+    | Warm(inner: WordStat)
+    | Cold(inner: WordStat)
+
+type ScanResult = {
+    counts: HashMap<String, Int>,
+    numbers: List<String>,
+    words: List<String>
+}
+
+type Report = {
+    stats: List<WordStat>,
+    numbers: List<String>,
+    total_words: Int,
+    unique_words: Int,
+    total_chars: Int,
+    average_length: Float
+}
+
+# 内置语料：词之间用空格分隔，句间用中文标点，方便按分隔符切词
+fn corpus() -> List<String> {
+    [
+        "芽语言 让 写 程序 更 简单，也 让 错误 提示 更 清楚。",
+        "程序 写 得 清楚，读 的 人 才 轻松；芽语言 重视 清楚 的 错误 提示。",
+        "写 程序 的 时候，慢 一点 想 清楚，再 快 一点 写。",
+        "芽语言 的 词频 统计 练习：程序 读 文本，统计 词频，排序 输出。",
+        "词频 排序 之后，读 的 人 能 一眼 看到 最 常见 的 词；程序 也 能 复用 这些 函数。",
+        "2026 2027 42"
+    ]
+}
+
+fn is_separator(ch: String) -> Bool {
+    " \t\n，。、；：！？（）「」《》,.;:!?".contains(ch)
+}
+
+fn is_ascii_upper(ch: String) -> Bool {
+    ch >= "A" and ch <= "Z"
+}
+
+fn is_ascii_digit(ch: String) -> Bool {
+    ch >= "0" and ch <= "9"
+}
+
+# 把大写英文字母转成小写，其余字符原样返回
+fn lower_char(ch: String) -> String {
+    if is_ascii_upper(ch) {
+        let upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        let lower = "abcdefghijklmnopqrstuvwxyz"
+        match upper.find(ch) {
+            Some(i) => lower.at(i)
+            None => ch
+        }
+    } else {
+        ch
+    }
+}
+
+fn normalize(word: String) -> String {
+    var out = ""
+    for ch in word {
+        out += lower_char(ch)
+    }
+    out
+}
+
+# 一段连续字符收成词元：纯数字算 Num，其余规范化为小写后算 Word
+fn flush_token(out: List<Token>, raw: String) {
+    if raw.len() == 0 {
+        return
+    }
+    if text.is_digits(raw) {
+        out.push(Num(raw))
+    } else {
+        out.push(Word(normalize(raw)))
+    }
+}
+
+# 一行文本 → 词元列表；for ch in line 直接逐字符遍历 String
+fn tokenize_line(line: String) -> List<Token> {
+    var tokens: List<Token> = []
+    var current = ""
+    for ch in line {
+        if is_separator(ch) {
+            flush_token(tokens, current)
+            current = ""
+        } else {
+            current += ch
+        }
+    }
+    flush_token(tokens, current)
+    tokens
+}
+
+fn tokenize(lines: List<String>) -> List<Token> {
+    var all: List<Token> = []
+    for line in lines {
+        for token in tokenize_line(line) {
+            all.push(token)
+        }
+    }
+    all
+}
+
+# 扫描词元：HashMap 累计词频（保留首次出现顺序），数字单独收集
+fn scan(tokens: List<Token>) -> ScanResult {
+    var counts: HashMap<String, Int> = HashMap()
+    var numbers: List<String> = []
+    var words: List<String> = []
+    for token in tokens {
+        match token {
+            Word(w) => {
+                let next = match counts.get(w) {
+                    Some(n) => n + 1
+                    None => 1
+                }
+                counts.insert(w, next)
+                words.push(w)
+            }
+            Num(n) => numbers.push(n)
+        }
+    }
+    ScanResult(counts: counts, numbers: numbers, words: words)
+}
+
+# HashMap 按插入顺序遍历键，再按键取次数
+fn stats_from_counts(counts: HashMap<String, Int>) -> List<WordStat> {
+    var stats: List<WordStat> = []
+    for word in counts {
+        let count = match counts.get(word) {
+            Some(n) => n
+            None => 0
+        }
+        stats.push(WordStat(word: word, count: count))
+    }
+    stats
+}
+
+# 次数从高到低；次数相同按字典序从小到大
+fn compare_stats(a: WordStat, b: WordStat) -> Int {
+    if a.count != b.count {
+        return b.count - a.count
+    }
+    if a.word < b.word {
+        return -1
+    }
+    if a.word > b.word {
+        return 1
+    }
+    0
+}
+
+# 返回排好序的新列表，不改原列表
+fn ranked(stats: List<WordStat>) -> List<WordStat> {
+    stats.sort_by(fn(a, b) { compare_stats(a, b) })
+}
+
+# 取前 n 个元素（n 超过长度时取全部）
+fn take<T>(xs: List<T>, n: Int) -> List<T> {
+    var out: List<T> = []
+    var i = 0
+    while i < n and i < xs.len() {
+        out.push(xs[i])
+        i += 1
+    }
+    out
+}
+
+fn total_words(stats: List<WordStat>) -> Int {
+    list.reduce(stats, 0, fn(acc, s) { acc + s.count })
+}
+
+fn total_chars(stats: List<WordStat>) -> Int {
+    list.reduce(stats, 0, fn(acc, s) { acc + s.word.len() })
+}
+
+# 显式泛型实参：init 为 None，靠 <WordStat, Option<String>> 固定累加器类型
+fn longest_word(stats: List<WordStat>) -> Option<String> {
+    list.reduce<WordStat, Option<String>>(stats, None, fn(best, s) {
+            match best {
+                Some(b) => {
+                    if s.word.len() > b.len() {
+                        Some(s.word)
+                    } else {
+                        Some(b)
+                    }
+                }
+                None => Some(s.word)
+            }
+    })
+}
+
+# 出现次数达到 min_count 的词，按首次出现顺序返回
+fn words_at_least(stats: List<WordStat>, min_count: Int) -> List<String> {
+    let kept = list.filter(stats, fn(s) { s.count >= min_count })
+    list.map(kept, fn(s) { s.word })
+}
+
+fn has_word(stats: List<WordStat>, target: String) -> Bool {
+    list.any(stats, fn(s) { s.word == target })
+}
+
+fn index_of_word(stats: List<WordStat>, target: String) -> Option<Int> {
+    list.find_index(stats, fn(s) { s.word == target })
+}
+
+fn count_single_occurrence(stats: List<WordStat>) -> Int {
+    list.count(stats, fn(s) { s.count == 1 })
+}
+
+fn first_hot(stats: List<WordStat>) -> Option<WordStat> {
+    list.find(stats, fn(s) { s.count >= 5 })
+}
+
+fn tier_of(s: WordStat) -> Tier {
+    if s.count >= 5 {
+        Hot(s)
+    } else if s.count >= 2 {
+        Warm(s)
+    } else {
+        Cold(s)
+    }
+}
+
+# 嵌套模式 + 守卫：Hot 里再拆 WordStat 记录的字段，并追加次数条件
+fn describe_tier(t: Tier) -> String {
+    match t {
+        Hot(WordStat { count: n }) if n >= 8 => "超级热词（{n} 次）"
+        Hot(WordStat { word, count }) => "热词 {word} ×{count}"
+        Warm(WordStat { count: 2, word }) => "刚好两次：{word}"
+        Warm(WordStat { word, count }) => "温词 {word} ×{count}"
+        Cold(WordStat { count: 0, word }) => "零次：{word}"
+        Cold(WordStat { word, count }) => "冷词 {word} ×{count}"
+    }
+}
+
+# 顶层记录解构：let ScanResult { counts, numbers, words } = ...
+fn build_report(scan_result: ScanResult) -> Report {
+    let ScanResult { counts, numbers, words } = scan_result
+    let stats = stats_from_counts(counts)
+    let total = total_words(stats)
+    let unique = stats.len()
+    let chars = total_chars(stats)
+    let avg = if unique > 0 {
+        chars.to_float() / unique.to_float()
+    } else {
+        0.0
+    }
+    Report(
+        stats: stats,
+        numbers: numbers,
+        total_words: total,
+        unique_words: unique,
+        total_chars: chars,
+        average_length: avg
+    )
+}
+
+fn self_test(report: Report) {
+    test.assert_true(report.total_words > 0, "语料不能为空")
+    test.assert_true(report.unique_words > 0, "至少有一个不同的词")
+    let recount = list.reduce(report.stats, 0, fn(acc, s) { acc + s.count })
+    test.assert_eq_int(report.total_words, recount, "总词数应等于各词次数之和")
+    test.assert_almost_eq(
+        report.average_length,
+        report.total_chars.to_float() / report.unique_words.to_float(),
+        "平均词长"
+    )
+    let parsed = test.assert_ok(text.to_int("42"), "解析数字 42")
+    test.assert_eq_int(parsed, 42, "数字解析结果")
+    let first = test.assert_some(list.find(report.stats, fn(s) { s.count >= 1 }), "至少存在一个词")
+    test.assert_true(first.word.len() > 0, "词不能是空串")
+    test.assert_all(report.stats, fn(s) { s.word.len() > 0 }, "每个统计项的词都非空")
+    let desc = ranked(report.stats)
+    test.assert_true(desc[0].count >= desc[desc.len() - 1].count, "排序后首项次数不小于末项")
+}
+
+fn main() {
+    let scan_result = scan(tokenize(corpus()))
+    let report = build_report(scan_result)
+    self_test(report)
+
+    let stats = report.stats
+    let ranked_stats = ranked(stats)
+    let top5 = take(ranked_stats, 5)
+
+    print("词频统计报告")
+    print("总词数：{report.total_words}，不同词数：{report.unique_words}，总字符数：{report.total_chars}")
+    print("平均词长：{report.average_length}")
+
+    # 用下标读取第一名，再解构记录字段到局部变量
+    let WordStat { word: top_word, count: top_count } = ranked_stats[0]
+    print("第一名：{top_word}（出现 {top_count} 次）")
+
+    print("前 {top5.len()} 名：")
+    var rank = 0
+    for stat in top5 {
+        rank += 1
+        let level = describe_tier(tier_of(stat))
+        print("  {rank}. {stat.word} —— {stat.count} 次（{level}）")
+    }
+
+    let frequent = words_at_least(stats, 3)
+    let frequent_text = list.join_strings(frequent, "、")
+    print("出现至少 3 次的词（{frequent.len()} 个）：{frequent_text}")
+
+    # 下标读取字符串首字；下标也可直接用在表达式里
+    let first_letter = top_word[0]
+    print("第一名首字：「{first_letter}」")
+    print("是否统计过「程序」：{has_word(stats, "程序")}")
+
+    # 用下标改写列表元素：把「程序」改成「程序（关键词）」
+    var names: List<String> = ["程序", "词频", "排序"]
+    names[1] = names[1] + "统计"
+    print("改写后的前三个词：{names[0]} / {names[1]} / {names[2]}")
+
+    match index_of_word(stats, "程序") {
+        Some(idx) => print("「程序」在未排序列表里的下标：{idx}")
+        None => print("「程序」不在词频表里")
+    }
+    match longest_word(stats) {
+        Some(longest) => print("最长词：{longest}（{longest.len()} 个字符）")
+        None => print("没有词")
+    }
+    print("只出现一次的词数：{count_single_occurrence(stats)}")
+
+    match first_hot(stats) {
+        Some(hot) => print("第一个热词：{hot.word}（{hot.count} 次）")
+        None => print("没有热词")
+    }
+
+    print("文本里的数字：")
+    var number_total = 0
+    for number in report.numbers {
+        number_total += test.assert_ok(text.to_int(number), "解析数字 {number}")
+        print("  {number}")
+    }
+    print("数字之和：{number_total}")
+
+    # HashSet 演示：按出现顺序收集高频词首字，重复自动去重
+    var initials: HashSet<String> = HashSet()
+    for word in frequent {
+        initials.insert(word[0])
+    }
+    var initials_text = ""
+    for ch in initials {
+        if initials_text.len() > 0 {
+            initials_text += " "
+        }
+        initials_text += ch
+    }
+    print("高频词的不同首字（按首次出现顺序）：{initials_text}")
+
+    # 所有统计项次数 >= 1，且排序结果里的词都非空
+    test.assert_all(stats, fn(s) { s.count >= 1 }, "每个词至少出现一次")
+    test.assert_true(list.all(ranked_stats, fn(s) { s.word.len() > 0 }), "排序后每个词都非空")
+    print("自检通过")
+}

@@ -4,6 +4,14 @@
 
 ## 未发布（按新用户体验建议顺序修复）
 
+- P2 LSP 重构能力（按 `docs/REVIEW.md` 第 5、7 节推进，新增 `tests/test_v16.py` 21 项回归）：
+  - **查找引用 `textDocument/references`**：覆盖局部变量与参数（按符号身份）、函数、类型（参数/变量/返回类型注解、`impl` 头、记录字面量与记录模式、显式类型实参）、枚举构造器（分支声明 + 调用 + 模式，嵌套模式按外层字段类型解析）与方法（接口声明、实现、按接收者类型的实例调用；接口方法连带实现类型里的同名方法）；`includeDeclaration` 为 `false` 时不返回声明点；记录字段、模块别名、内建函数与 `self` 返回空列表。
+  - **重命名 `prepareRename` + `rename`**：`prepareRename` 返回名字范围与占位名，不支持的位置返回 `null`；`rename` 生成可跨 `use` 导入模块的 `WorkspaceEdit.changes`，只采信与编辑器缓冲区文本一致的模块（避免按过期快照改字）；新名字不是合法标识符、是关键字或 `self` 时返回 JSON-RPC `-32602` 中文错误。
+  - **文档符号 `textDocument/documentSymbol`**：函数、枚举/记录、接口、`impl` 块、枚举分支与记录字段的层级树，每项含 `range` 与 `selectionRange`，函数与方法带签名 `detail`。
+  - **整篇格式化 `textDocument/formatting`**：复用 `ya fmt` 的 `format_source`；文本变化时返回覆盖整篇的单个 `TextEdit`（保留原 CRLF），已符合规范或存在词法/语法错误时返回空数组。
+  - **语义支持补齐**：关键字表补 `trait`/`impl`（26 个）；成员方法签名改为从 `check.py` 的方法表派生（`sort`/`sort_by` 等不再与类型检查器脱节）；内建签名与文档补 `panic`/`command_args`/`time_now`/`time_now_ms`/`from_code_point`/`regex_*`/`HashMap`/`HashSet`；`self` 参数签名统一渲染为 `self`；类型注解位置新增悬停与跳转定义；局部符号按会话缓存保持身份一致，跨会话的模块级符号按「声明模块 + 种类 + 名字 + 所属类型」匹配。
+  - **验收与文档**：`tests/test_v16.py` 21 项（能力声明与关键字表、文档符号树、局部/跨模块引用、构造器与嵌套模式、类型注解位置、方法、prepareRename/rename 及错误分支、格式化三种情形与 CRLF、新语法引用/重命名/悬停/补全/定义）；全量 unittest 165 项（仅既有缺 `setuptools` 的 wheel 用例失败）、`ya fmt --check`（50 个文件）与 `tools/check_docs.py` 通过；文档同步 `docs/SPEC.md`（§9「P2 LSP 重构能力」与未实现清单）、`docs/REVIEW.md`（第 0 节推进状态、第 5 节 LSP 行与覆盖度、第 7 节 P2 行与下一步）、`docs/PLAN.md`（仓库结构、命令表、阶段表、§10）、`README.md`（主干说明、目录树、语言服务器能力清单）。
+
 - P2 文本拼接与 IO 扩展（按 `docs/REVIEW.md` 第 3、7 节推进，解释器与 JS 后端双端实现，新增 `tests/test_v15.py` 12 项双后端差分回归）：
   - **文本一次性拼接**：新增内建 `join_text(parts: List<String>, sep: String) -> String`（元素按文本渲染后一次拼好，整体 O(n)）；`stdlib.text.join` 与 `stdlib.list.join_strings` 改为直接委托给它，不再在循环里 `out = out + ...`。需要「字符串构建器」时用 `var parts: List<String> = []` 循环 `parts.push(片段)`、最后 `text.join(parts, "")`；不引入新的内建类型。
   - **IO 补齐**：新增内建 `print_err(...)`（与 `print` 同格式但写标准错误）、`append_file(path, content) -> Result<Bool, String>`（追加写，文件不存在时创建，失败给 `Err(原因)`）、`env_get(name) -> Option<String>`（没有该变量为 `None`，浏览器里恒为 `None`）、`exit(code: Int) -> Never`（立即结束程序、后续语句不执行；进程退出码取低 8 位，`exit(300)` → 44、`exit(-1)` → 255，解释器与 Node 产物一致）；`stdlib.io` 新增包装 `print_err_line` / `append_text` / `env` / `exit_program`；解释器新增可选 `err` 输出流，`ya run` / `ya test` / REPL / 演练场都已接好（`ya test` 里调用 `exit` 记为该用例失败，REPL 里调用 `exit` 结束会话并带回退出码）。

@@ -270,6 +270,7 @@ fn describe<T>(v: T) -> String where T: Show { v.show() }
 - 当前主干 P2 数值运算与字面量补齐：位运算 `&`/`|`/`^`、移位 `<<`/`>>`、幂运算 `**`、科学计数法字面量及对应复合赋值 `**= &= |= ^= <<= >>=`；新增运行时错误码 E0710/E0711/E0712 与 `tests/test_v13.py` 13 项双后端回归（详见下方「P2 数值运算与字面量补齐」）。
 - 当前主干 P2 机器可读诊断：`ya check --json` 输出结构化诊断（退出码与文本模式一致、标准错误为空），回归见 `tests/test_v14.py` 5 项（详见下方「P2 机器可读诊断」）。
 - 当前主干 P2 文本拼接与 IO 扩展：内建 `join_text`（`stdlib.text.join` / `stdlib.list.join_strings` 改为委托，整体 O(n)）、`print_err`、`append_file`、`env_get`、`exit`；新增 `stdlib.path` 模块（`join`/`dirname`/`basename`/`extname`/`is_absolute`）与 `stdlib.io` 的 `print_err_line`/`append_text`/`env`/`exit_program`；回归见 `tests/test_v15.py` 12 项双后端差分（详见下方「P2 文本拼接与 IO 扩展」）。
+- 当前主干 P2 LSP 重构能力：`ya lsp` 新增查找引用、重命名（`prepareRename` + `rename`）、文档符号与整篇格式化，并补齐对 P1/P2 新语法的语义支持；回归见 `tests/test_v16.py` 21 项（详见下方「P2 LSP 重构能力」）。
 
 **Float 文本规则（v0.9 起两端一致）**：`Float` 转文本（`print`、字符串插值、`.to_string()`、列表/记录的文本形式、`json.stringify` 的数值输出）按最短往返十进制数字渲染：非有限值为 `inf`、`-inf`、`nan`；负零为 `-0.0`；十进制指数在 [-4, 16) 内用定点写法且整数值补 `.0`（`1.0`、`1000000000000000.0`、`0.0001`），其余用科学计数法且指数至少两位、正指数带 `+`（`1e+16`、`1.5e-07`、`5e-324`、`1.7976931348623157e+308`）。文本转 `Float`（`"…".to_float()` 与 `try_to_float()`）接受首尾空白、可选 `+`/`-`、`[0-9]+(\.[0-9]*)?` 或 `\.[0-9]+`、可选指数 `[eE][+-]?[0-9]+`；不接受下划线、`inf`/`nan` 文本、十六进制；超出双精度范围时得到 `inf`/`-inf` 或 `0.0`。
 
@@ -323,7 +324,16 @@ fn describe<T>(v: T) -> String where T: Show { v.show() }
 - **路径模块 `stdlib.path`**（纯芽语言实现，只做文本处理、不访问文件系统，两端结果一致）：`/` 与 `\` 都算分隔符，返回值统一用 `/`。`join(parts: List<String>) -> String`（空片段忽略；遇到绝对路径片段从它重新开始；不产生重复的 `/`）、`dirname(p)`（末尾带 `/` 视为目录本身：`a/b/` → `a/b`；无分隔符返回 `.`；根目录返回 `/` 或 `C:/`）、`basename(p)`（去掉目录与末尾 `/`）、`extname(p)`（含点；无扩展名或以点开头的文件名返回空文本）、`is_absolute(p)`（以 `/` 开头或 `C:/` 形式）。
 - **回归**：`tests/test_v15.py` 12 项双后端差分（`join_text` 取值与标准库委托、1000 段构建器写法、内建作值与类型/个数诊断、`stdlib.path` 全部取值、`print_err` 只写 stderr、追加写与读回、`env_get`、退出码与低 8 位、`ya test` 中 `exit` 记失败）。
 
-**未实现（计划后续版本）**：接口动态分发（trait 对象）、or-pattern 与 `@` 绑定、泛型记录模式匹配、`let` 解构列表/枚举、通用类型相等的 `assert_eq<T>`、REPL 历史与补全、芽圃语义化版本范围与 Web 上传/搜索平台、内建类型 `impl`、LSP 重命名/引用/文档符号/格式化等 P2 条目（其余已实现：静态芽圃远程拉取、在线演练场、语言服务器、字面量 `match`、`break`/`continue`、后缀 `?`、函数值/闭包、trait/impl/用户自定义泛型、HashMap/HashSet、json/regex/time/args/path 标准库、下标与复合赋值、迭代协议、高阶集合算法、嵌套模式与解构、显式泛型实参、位运算/移位/幂运算与科学计数法字面量、`ya check --json` 机器可读诊断、文本一次性拼接 `join_text` 与 stderr/追加写/环境变量/退出码/路径工具）。
+**P2 LSP 重构能力（v0.9 主干，`ya lsp`）**：
+
+- **查找引用 `textDocument/references`**：从声明或任意引用点出发，收集局部变量与参数（按符号身份）、函数、类型（参数/变量/返回类型注解、`impl` 头、记录字面量与记录模式、显式类型实参）、枚举构造器（分支声明 + 调用 + 模式，含嵌套模式）、方法（接口声明、实现、按接收者类型的实例调用；接口方法连带实现类型里的同名方法）；`context.includeDeclaration` 为 `false` 时不返回声明点。记录字段、模块别名、内建函数与 `self` 参数返回空列表。
+- **重命名 `textDocument/prepareRename` + `textDocument/rename`**：`prepareRename` 返回名字范围与占位名，不支持的位置（记录字段、模块别名、内建函数、`self` 参数）返回 `null`；`rename` 按与引用相同的位置生成 `WorkspaceEdit.changes`（可跨 `use` 导入的模块），新名字不是合法标识符、是关键字或 `self` 时返回 JSON-RPC `-32602` 中文错误，不支持的位置返回 `null`；只采信与编辑器缓冲区文本一致的模块，避免按过期快照改字。
+- **文档符号 `textDocument/documentSymbol`**：返回函数、类型（枚举/记录）、接口、`impl` 块、枚举分支与记录字段的层级树，每项含 `range`（整个声明）与 `selectionRange`（名字），函数与方法带签名 `detail`。
+- **整篇格式化 `textDocument/formatting`**：复用 `ya fmt` 的 `format_source`；文本有变化时返回覆盖整篇的单个 `TextEdit`（保留原 CRLF），已符合规范或存在词法/语法错误时返回空数组（错误交给诊断提示）。
+- **对 P1/P2 新语法的语义支持**：下标与复合赋值、嵌套模式（按外层字段类型解析子模式里的构造器）、`sort`/`sort_by` 等成员补全、`for` 遍历 `String`/`HashMap`/`HashSet`、位运算与 `**`、新内建 `join_text`/`print_err`/`append_file`/`env_get`/`exit` 的签名与文档、`stdlib.path` 等模块成员补全与跳转定义均已覆盖；类型注解位置也支持悬停与跳转定义。
+- **回归**：`tests/test_v16.py` 21 项（能力声明与关键字表、文档符号树、局部与跨模块引用、构造器与嵌套模式、类型注解位置、方法、`prepareRename`/`rename` 及错误分支、格式化三种情形与 CRLF、新语法的引用/重命名/悬停/补全/定义）。
+
+**未实现（计划后续版本）**：接口动态分发（trait 对象）、or-pattern 与 `@` 绑定、泛型记录模式匹配、`let` 解构列表/枚举、通用类型相等的 `assert_eq<T>`、REPL 历史与补全、芽圃语义化版本范围与 Web 上传/搜索平台、内建类型 `impl`、LSP 的 semanticTokens / foldingRange / inlayHints（其余已实现：静态芽圃远程拉取、在线演练场、语言服务器及其引用/重命名/文档符号/格式化、字面量 `match`、`break`/`continue`、后缀 `?`、函数值/闭包、trait/impl/用户自定义泛型、HashMap/HashSet、json/regex/time/args/path 标准库、下标与复合赋值、迭代协议、高阶集合算法、嵌套模式与解构、显式泛型实参、位运算/移位/幂运算与科学计数法字面量、`ya check --json` 机器可读诊断、文本一次性拼接 `join_text` 与 stderr/追加写/环境变量/退出码/路径工具）。
 
 **测试文件约定**：`ya test` 发现名为 `*_test.ya` 的文件后——① 文件含 `fn main()` 时，按旧模式整文件运行一次 `main`（文件中其他以 `test_` 开头的辅助函数不会被单独拆开）；② 文件不含 `main` 时，按源码顺序发现并逐个运行无参数、省略返回类型的 `fn test_名字()`，每个用例使用新的解释器实例隔离执行，失败不阻断后续用例，最后打印 `测试通过：通过数 / 总数` 并列出未通过用例。默认在 `ya.toml` 所属项目根目录的 `tests/ya/` 下查找（无项目则查当前目录下 `tests/ya`），也可显式传入目录或单个文件路径。`ya fmt` 支持省略路径（默认当前目录）与 `--check` 差异输出。
 

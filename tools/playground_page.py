@@ -119,95 +119,126 @@ import ya.playground as _pg
 
 
 _TEMPLATE = r"""<style>
-.pg-intro { margin: 4px 0 18px; }
-.pg-intro h1 { margin: 0 0 6px; font-size: 26px; color: var(--green-dark, #124a2f); }
-.pg-intro p { margin: 6px 0; color: var(--muted, #5a6f62); font-size: 14px; }
-.pg-card {
-  background: #fff; border: 1px solid #d7e6dc; border-radius: 14px;
-  padding: 16px 18px; margin-bottom: 16px;
-  box-shadow: 0 8px 24px rgba(20, 87, 55, 0.06);
+.pg-intro { margin: 0 0 16px; }
+.pg-intro h1 { margin: 0 0 4px; font-size: 25px; letter-spacing: -0.02em; color: var(--green-dark, #0d4c30); }
+.pg-intro p { margin: 4px 0; color: var(--muted, #5b6d63); font-size: 13.5px; }
+.pg-badge {
+  display: inline-block; margin-left: 10px; vertical-align: middle;
+  font-size: 11px; font-weight: 650; color: var(--green-dark, #0d4c30);
+  background: var(--green-soft, #e9f6ee); border: 1px solid #cde6d7;
+  padding: 2px 9px; border-radius: 999px;
 }
-.pg-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
+.pg-card {
+  background: #fff; border: 1px solid var(--border, #e2eae4); border-radius: 16px;
+  padding: 14px 16px 16px;
+  box-shadow: 0 1px 2px rgba(15, 40, 27, 0.04), 0 14px 34px rgba(15, 40, 27, 0.06);
+}
+.pg-toolbar {
+  display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  padding: 9px 11px; margin-bottom: 14px;
+  background: #f7faf8; border: 1px solid var(--border, #e2eae4); border-radius: 12px;
+}
 .pg-toolbar select {
-  padding: 8px 12px; border-radius: 8px; border: 1px solid #c4d8cb;
-  background: #f6faf7; font-size: 14px; color: #1d2b22; max-width: 100%;
+  padding: 8px 12px; border-radius: 8px; border: 1px solid #cddcd2;
+  background: #fff; font-size: 13.5px; font-weight: 550; color: #16221c; max-width: 100%;
 }
 .pg-btn {
-  appearance: none; border: 1px solid #c4d8cb; background: #f6faf7; color: #1d2b22;
-  padding: 8px 14px; border-radius: 8px; font-size: 14px; cursor: pointer;
-  font-family: inherit; transition: background .15s, border-color .15s;
+  appearance: none; border: 1px solid #d4e2d8; background: #fff; color: #1d3b2c;
+  padding: 8px 13px; border-radius: 8px; font-size: 13.5px; font-weight: 600; cursor: pointer;
+  font-family: inherit; transition: background .15s, border-color .15s, transform .15s;
 }
-.pg-btn:hover:not(:disabled) { background: #e8f4ec; border-color: #9ec7ab; }
-.pg-btn:disabled { opacity: .6; cursor: wait; }
-.pg-btn.pg-primary { background: #1f7a4c; border-color: #1f7a4c; color: #fff; font-weight: 600; }
-.pg-btn.pg-primary:hover:not(:disabled) { background: #17653d; }
-.pg-btn-sm { padding: 4px 10px; font-size: 12px; border-radius: 6px; }
-.pg-status { font-size: 13px; color: #5a6f62; margin-left: auto; }
-.pg-status.pg-err { color: #b3261e; }
-.pg-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.pg-btn:hover:not(:disabled) { background: #e9f6ee; border-color: #9ec7ab; transform: translateY(-1px); }
+.pg-btn:disabled { opacity: .55; cursor: wait; transform: none; }
+.pg-btn.pg-primary {
+  background: linear-gradient(135deg, #1a8b57, #0f5f3c); border-color: #0f5f3c;
+  color: #fff; box-shadow: 0 3px 8px rgba(13, 91, 55, 0.18);
+}
+.pg-btn.pg-primary:hover:not(:disabled) { background: linear-gradient(135deg, #167a4b, #0c5132); }
+.pg-btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
+.pg-status {
+  font-size: 12.5px; color: #5b6d63; margin-left: auto;
+  padding: 4px 10px; border-radius: 999px; background: #eef5f0;
+}
+.pg-status::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 7px; border-radius: 50%; background: #2eb872; vertical-align: middle; }
+.pg-status.pg-err { color: #a3261d; background: #fff0ed; }
+.pg-status.pg-err::before { background: #e05a4d; }
+.pg-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
 @media (max-width: 980px) { .pg-grid { grid-template-columns: 1fr; } }
-.pg-label { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; font-weight: 600; margin-bottom: 8px; color: #124a2f; }
-.pg-label span { font-weight: 400; font-size: 12px; color: #6b7f72; }
+.pg-label { display: flex; justify-content: space-between; align-items: baseline; font-size: 13.5px; font-weight: 700; margin-bottom: 8px; color: var(--green-dark, #0d4c30); }
+.pg-label span { font-weight: 400; font-size: 12px; color: #768a7e; }
 .pg-editor {
-  width: 100%; height: 540px; resize: vertical; box-sizing: border-box;
-  padding: 14px 16px; border-radius: 10px; border: 1px solid #c4d8cb;
-  background: #0f1f17; color: #e6f6ec; caret-color: #7ee2a8;
-  font-family: "Cascadia Code", Consolas, "Courier New", monospace;
-  font-size: 14px; line-height: 1.65; tab-size: 4; white-space: pre; overflow: auto;
+  width: 100%; height: 500px; resize: vertical; box-sizing: border-box;
+  padding: 14px 16px; border-radius: 12px; border: 1px solid #234636;
+  background: #0d1a15; color: #dff5e8; caret-color: #c7ef7e;
+  font-family: "Cascadia Code", "JetBrains Mono", Consolas, "Courier New", monospace;
+  font-size: 13.5px; line-height: 1.7; tab-size: 4; white-space: pre; overflow: auto;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 8px 20px rgba(10, 32, 22, 0.1);
 }
 .pg-editor:focus { outline: 2px solid #4ba872; outline-offset: 1px; }
 
 /* 右侧一体化运行终端：输出、输入、结果自上而下紧贴 */
 .pg-term {
-  border-radius: 10px; overflow: hidden; border: 1px solid #c4d8cb; background: #fff;
+  border-radius: 12px; overflow: hidden; border: 1px solid #cddcd2; background: #fff;
+  box-shadow: 0 4px 14px rgba(10, 32, 22, 0.05);
 }
 .pg-term-bar {
   display: flex; justify-content: space-between; align-items: center;
-  padding: 8px 14px; background: #e9f4ed; color: #124a2f;
-  font-size: 13px; font-weight: 600; border-bottom: 1px solid #cfe4d6;
+  padding: 9px 14px; background: #eaf5ee; color: #0d4c30;
+  font-size: 13px; font-weight: 700; border-bottom: 1px solid #cfe4d6;
 }
-.pg-term-bar span { font-weight: 400; font-size: 12px; color: #4f6b5b; }
+.pg-dots { display: inline-flex; gap: 5px; margin-right: 10px; vertical-align: middle; }
+.pg-dots i { width: 8px; height: 8px; border-radius: 50%; background: #dfbd69; }
+.pg-dots i:first-child { background: #d97c6c; }
+.pg-dots i:last-child { background: #68be82; }
+.pg-term-bar span { font-weight: 500; font-size: 12px; color: #4f6b5b; }
 .pg-out {
   margin: 0; height: 320px; overflow: auto; box-sizing: border-box;
-  padding: 14px 16px; background: #0f1f17; color: #d9f2e3;
-  font-family: "Cascadia Code", Consolas, "Courier New", monospace;
-  font-size: 14px; line-height: 1.6; white-space: pre-wrap; word-break: break-word;
+  padding: 14px 16px; background: #0d1a15; color: #d9f2e3;
+  font-family: "Cascadia Code", "JetBrains Mono", Consolas, "Courier New", monospace;
+  font-size: 13.5px; line-height: 1.65; white-space: pre-wrap; word-break: break-word;
 }
-.pg-queue-box { padding: 10px 14px 12px; background: #f7fbf8; border-top: 1px solid #d7e6dc; }
-.pg-queue-tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 24px; margin-bottom: 8px; font-size: 12px; color: #6b7f72; }
+.pg-queue-box { padding: 11px 14px 13px; background: #f7fbf8; border-top: 1px solid #dde9e0; }
+.pg-queue-label { margin-bottom: 6px !important; }
+.pg-queue-tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 24px; margin-bottom: 8px; font-size: 12px; color: #768a7e; }
 .pg-chip {
-  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 9px;
   background: #e3f2e8; color: #17563a; border-radius: 999px;
   font-family: "Cascadia Code", Consolas, monospace; font-size: 12px;
 }
 .pg-chip b { cursor: pointer; font-weight: 700; color: #6b7f72; margin-left: 3px; }
-.pg-queue-row { display: flex; gap: 8px; }
+.pg-queue-row { display: flex; gap: 7px; }
 .pg-queue-input {
-  flex: 1; min-width: 0; padding: 8px 12px; border-radius: 8px; border: 1px solid #b8d2c1;
+  flex: 1; min-width: 0; padding: 8px 11px; border-radius: 8px; border: 1px solid #c4d8cb;
   font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; background: #fff;
 }
 .pg-queue-input:focus { outline: 2px solid #4ba872; outline-offset: 0; }
-.pg-queue-hint { margin-top: 8px; font-size: 12px; color: #5a6f62; line-height: 1.5; }
+.pg-queue-hint { margin-top: 8px; font-size: 11.5px; color: #71857a; line-height: 1.5; }
 .pg-err-box {
   margin-top: 12px; padding: 12px 14px; border-radius: 10px;
-  background: #fff4f2; border: 1px solid #f1c2bc; color: #7a1c14;
+  background: #fff5f3; border: 1px solid #f2cbc5; border-left: 3px solid #d95a4b; color: #7a1c14;
 }
 .pg-err-text {
   margin-top: 6px; font-family: "Cascadia Code", Consolas, "Courier New", monospace;
-  font-size: 13px; line-height: 1.6;
+  font-size: 12.5px; line-height: 1.6;
 }
 .pg-err-code { white-space: pre; overflow-x: auto; }
 .pg-err-line { white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1em; }
 .pg-ok-box {
   margin-top: 12px; padding: 10px 14px; border-radius: 10px;
-  background: #edf8f0; border: 1px solid #bfe3c9; color: #1b5e37; font-size: 14px;
+  background: #edf8f0; border: 1px solid #bfe3c9; border-left: 3px solid #2eb872; color: #1b5e37; font-size: 13.5px;
 }
 [hidden] { display: none !important; }
+@media (max-width: 600px) {
+  .pg-card { padding: 12px; }
+  .pg-editor { height: 380px; font-size: 12.5px; }
+  .pg-out { height: 240px; font-size: 12.5px; }
+  .pg-status { margin-left: 0; }
+}
 </style>
 
 <div class="pg-intro">
-  <h1>在线演练场</h1>
-  <p>不用安装任何东西，直接在浏览器里写芽语言（Ya）。所有编译与运行都在你自己的浏览器里完成，代码不会上传到服务器。</p>
+  <h1>在线演练场 <span class="pg-badge">浏览器本地运行 · 代码不上传</span></h1>
+  <p>不用安装任何东西，直接在浏览器里写芽语言（Ya）；编译与运行都在你自己的浏览器里完成。</p>
 </div>
 
 <div class="pg-card">
@@ -226,10 +257,10 @@ _TEMPLATE = r"""<style>
     </div>
     <div>
       <div class="pg-term">
-        <div class="pg-term-bar">运行终端 <span id="pg-term-state">空闲</span></div>
+        <div class="pg-term-bar"><span class="pg-dots"><i></i><i></i><i></i></span>运行终端 <span id="pg-term-state">空闲</span></div>
         <pre id="pg-output" class="pg-out">点击「▶ 运行」或按 Ctrl/Cmd + Enter 开始。</pre>
         <div class="pg-queue-box">
-          <div class="pg-label" style="margin-bottom:6px">输入给程序的内容 <span>按回车加入队列，也可粘贴多行</span></div>
+          <div class="pg-label pg-queue-label">输入给程序的内容 <span>按回车加入队列，也可粘贴多行</span></div>
           <div class="pg-queue-tags" id="pg-queue-tags">队列为空：程序遇到 input() 时会弹出输入框请你现场输入</div>
           <div class="pg-queue-row">
             <input id="pg-queue-input" class="pg-queue-input" type="text" placeholder="输入一行后按回车（例如：100 或 15）" spellcheck="false" autocomplete="off">

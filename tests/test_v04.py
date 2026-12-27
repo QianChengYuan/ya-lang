@@ -226,6 +226,8 @@ class SiteTest(unittest.TestCase):
 
             css = (out / "assets" / "style.css").read_text(encoding="utf-8")
             self.assertIn(".code-block", css)
+            self.assertIn(".hero-showcase", css)
+            self.assertIn("hero-showcase", index)
             for page in ("index", "playground", "getting-started", "spec", "errors", "plan"):
                 html = (out / f"{page}.html").read_text(encoding="utf-8")
                 self.assertIn('<link rel="stylesheet" href="assets/style.css">', html)

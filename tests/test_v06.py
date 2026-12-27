@@ -194,12 +194,14 @@ class PlaygroundSiteTest(unittest.TestCase):
             self.assertNotIn('id="pg-stdin"', page)
             self.assertIn("renderDiagnostic", page)
             self.assertIn("pg-err-code", page)
+            self.assertIn("pg-toolbar", page)
+            self.assertIn("pg-dots", page)
             tip_ex = next(x for x in payload["examples"] if x["id"] == "tip")
             self.assertNotIn("stdin", tip_ex)
 
             index = (out / "index.html").read_text(encoding="utf-8")
             self.assertIn('href="playground.html"', index)
-            self.assertIn("在线演练场（免安装）", index)
+            self.assertIn("立即在线试玩", index)
             self.assertIn('href="playground.html"', (out / "spec.html").read_text(encoding="utf-8"))
 
             # 把内嵌源码解压到全新独立目录（不引用仓库的 src/stdlib），验证可独立运行。

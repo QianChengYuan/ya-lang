@@ -158,10 +158,14 @@ ya-lang/
 - **跳转到定义**：支持本文件与 `use` 导入兄弟模块中的函数/类型/变量跳转（F12 / Ctrl+点击）；
 - **自动补全**：关键字、内建函数、当前文件声明的名字、已导入模块名，以及输入 `.` 后的字符串/列表等成员方法补全。
 
-使用方式：
+> 注意：`extension.js` 是 VS Code 扩展入口模块，**不能直接用 `node extension.js` 运行**（`vscode` 模块只存在于 VS Code 的扩展宿主进程中）。误用 `node` 运行时脚本会打印下面的正确启动指引。
 
-- **VS Code 调试运行**：在 VS Code 中打开本仓库根目录，按 `F5` 启动「扩展开发宿主」，在新窗口里打开任意 `.ya` 文件即可体验。若本机没有全局 `ya` 命令（未 `pip install -e .`），扩展会自动回退使用 `python -m ya lsp` 并把本仓库的 `src/` 加入 `PYTHONPATH`。
-- **打包安装 `.vsix`**：安装 `vsce` 后执行 `npx @vscode/vsce package` 生成扩展包，在 VS Code 扩展面板「从 VSIX 安装」；也可在 VS Code 设置里用 `ya.serverCommand` 指定自定义语言服务器启动命令。
+使用方式（任选其一）：
+
+- **安装 `.vsix` 长期使用（最省事，打开任意 `.ya` 自动生效）**：执行 `npx --yes @vscode/vsce package` 生成 `ya-lang-highlight-<版本>.vsix`（约 110 KB），然后执行 `code --install-extension ya-lang-highlight-<版本>.vsix` 安装到本机 VS Code（也可在扩展面板「… → 从 VSIX 安装」）。重启或重开 VS Code 窗口后，日常打开任何 `.ya` 文件即自动启用高亮与语言服务器。
+- **一条命令拉起临时体验窗口（无需安装）**：在仓库根目录运行 `code --extensionDevelopmentPath="<本仓库绝对路径>"`，会打开一个已加载本扩展的新 VS Code 窗口。
+- **VS Code 按 `F5` 调试开发**：本仓库已附带 `.vscode/launch.json`（配置「运行芽语言扩展」），在 VS Code 中打开仓库根目录直接按 `F5` 即可启动「扩展开发宿主」窗口。
+- 以上方式若本机没有全局 `ya` 命令（未 `pip install -e .`），扩展会自动回退 `python -m ya lsp` 并把扩展目录的 `src/` 加入 `PYTHONPATH`（打包已包含 `src/` 与 `stdlib/`，标准库导入不受影响）；也可在 VS Code 设置里用 `ya.serverCommand` 指定启动命令。
 - **其他编辑器**（Neovim / Helix 等）：将 `.ya` 文件的语言服务器命令配置为 `ya lsp`（或 `python -m ya lsp` 并设 `PYTHONPATH=src`），走标准 LSP 协议即可接入。
 
 ## 许可证

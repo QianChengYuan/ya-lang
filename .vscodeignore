@@ -1,0 +1,13 @@
+.vscode/**
+.github/**
+tools/**
+tests/**
+site/**
+dist/**
+docs/**
+**/__pycache__/**
+**/*.pyc
+.gitignore
+*.vsix
+CHANGELOG.md
+FUTURE.md

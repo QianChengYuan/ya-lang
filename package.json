@@ -2,8 +2,13 @@
   "name": "ya-lang-highlight",
   "displayName": "芽语言（Ya）语言支持",
   "description": "芽语言 .ya 文件的语法高亮与语言服务器（实时报错、悬停、补全、跳转）",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "publisher": "ya-lang",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/QianChengYuan/ya-lang.git"
+  },
   "engines": {
     "vscode": "^1.80.0"
   },

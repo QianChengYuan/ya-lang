@@ -2,7 +2,28 @@
 // 零 npm 依赖：直接通过标准输入输出与 `ya lsp`（或 `python -m ya lsp`）通信。
 "use strict";
 
-const vscode = require("vscode");
+let vscode = null;
+try {
+  vscode = require("vscode");
+} catch (err) {
+  if (require.main === module) {
+    // 有人直接用 node extension.js 运行本文件时给出中文指引，而不是抛模块找不到堆栈。
+    process.stdout.write([
+      "芽语言扩展提示：extension.js 是 VS Code 扩展入口，不能直接通过 node 运行。",
+      "",
+      "正确的使用方式（任选一种）：",
+      "  1. 在本仓库按 F5（已内置 .vscode/launch.json）启动「扩展开发宿主」窗口；",
+      "  2. 或在终端直接执行（会打开一个已加载扩展的新 VS Code 窗口）：",
+      "     code --extensionDevelopmentPath=\"" + __dirname + "\"",
+      "  3. 或安装打包好的 .vsix 扩展（安装后日常打开 .ya 文件即可自动生效）。",
+      "",
+      "如果你只想启动语言服务器供其他编辑器接入，请运行：ya lsp（或 python -m ya lsp）。",
+      "",
+    ].join("\n"), "utf8");
+    process.exit(0);
+  }
+  throw err;
+}
 const cp = require("child_process");
 const path = require("path");
 

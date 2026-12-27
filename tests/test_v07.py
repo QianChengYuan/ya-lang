@@ -131,7 +131,7 @@ class LspEndToEndTest(unittest.TestCase):
             self.assertTrue(result["capabilities"]["hoverProvider"])
             self.assertTrue(result["capabilities"]["definitionProvider"])
             self.assertIn(".", result["capabilities"]["completionProvider"]["triggerCharacters"])
-            self.assertEqual(result["serverInfo"]["version"], "0.7.0")
+            self.assertEqual(result["serverInfo"]["version"], "0.7.1")
             lsp.notify("initialized", {})
 
             with tempfile.TemporaryDirectory() as tmp:

@@ -10,7 +10,9 @@ venv/
 
 # 编辑器与系统
 .idea/
-.vscode/
+.vscode/*
+!.vscode/launch.json
+*.vsix
 .DS_Store
 Thumbs.db
 

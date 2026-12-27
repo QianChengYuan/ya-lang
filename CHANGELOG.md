@@ -2,6 +2,12 @@
 
 本文件只记录「每个版本做了什么」，格式参照 Keep a Changelog 的简化版。
 
+## v0.7.1 —— 扩展调试与安装体验修补（2026-12-27）
+
+- `extension.js` 被直接 `node extension.js` 误运行时，不再抛出 `Cannot find module 'vscode'` 堆栈，改为打印中文说明与三种正确启动方式并以退出码 0 结束
+- 仓库新增并跟踪 `.vscode/launch.json`（`extensionHost` 配置「运行芽语言扩展」），在 VS Code 打开仓库按 F5 可直接启动加载扩展的调试窗口
+- 新增 `.vscodeignore` 与 `.gitignore` 调整（忽略 `*.vsix` 构建产物、放行 `launch.json`）；打包保留 `src/` 与 `stdlib/`，确保未全局安装 `ya` 时回退 `python -m ya lsp` 也能找到编译器和标准库；版本号升至 `0.7.1`
+
 ## v0.7 —— 分枝（2026-12-27）
 
 **目标**：让编辑器真正懂芽语言——写代码时就能看到中文错误提示、类型签名与补全，为 v1.0「语言服务器」验收项提前落地核心能力。

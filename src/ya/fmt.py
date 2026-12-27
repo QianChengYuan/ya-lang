@@ -59,6 +59,14 @@ def _roles(tokens: list[Token], prev_line_tok: Token | None, generic_depth: int)
             if prev is not None and prev.kind == "IDENT" and prev.text in _GENERIC_NAMES:
                 role = "gen_lt"
                 depth += 1
+            elif prev is not None and prev.kind == "KEYWORD" and prev.text == "impl":
+                # impl<T> 的类型参数列表：impl 后面只可能是类型参数或类型名
+                role = "gen_lt"
+                depth += 1
+            elif depth > 0:
+                # 泛型列表里的嵌套泛型（impl<T> Box<T>、List<Option<Int>>）
+                role = "gen_lt"
+                depth += 1
             elif depth == 0 and prev is not None and prev.kind == "IDENT" and _call_generic_ahead(tokens, idx):
                 # 显式泛型实参的调用：id<Int>(3) 或函数声明 fn id<T>(x: T) -> T
                 role = "gen_lt"

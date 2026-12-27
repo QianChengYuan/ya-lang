@@ -202,6 +202,7 @@ fn describe<T>(v: T) -> String where T: Show { v.show() }
 
 - `trait` 体里只写方法签名（每个方法第一个参数为 `self`）；`impl Trait for Type` 必须为该接口声明的每个方法提供实现，且参数/返回类型与接口签名一致，否则检查期报错。
 - 固有 `impl Type { ... }` 为类型添加方法；方法体与函数一样可用 `self` 访问接收者。接口方法与固有方法均用 `值.方法(参数...)` 调用。
+- 内建类型也可以写 `impl`：`impl Int { ... }`、`impl Show for Int { ... }`，泛型内建类型只接受全泛型形式（`impl<T> List<T>`），内建自带方法不可覆盖；详见 §9「P2 内建类型 impl」。
 - 泛型类型参数写在 `type`/`impl`/`fn` 名之后（`type Box<T>`、`impl<T> Box<T>`、`fn wrap<T>`），泛型记录构造时推断或按字段期望类型检查；函数返回值、参数与 `where` 约束中的类型参数在调用处用实参类型替换。
 - 约束写法 `where T: Show` 表示只能用实现了 `Show` 的类型调用该泛型函数；不满足约束（如实参类型未 `impl Show`，或泛型函数体内对未约束的类型参数调用接口方法）时检查期报错（E0301）。
 - 目前不支持在调用处显式写泛型实参（如 `wrap<Int>`），也不支持接口作为值类型；这些留待后续版本评估。
@@ -273,6 +274,7 @@ fn describe<T>(v: T) -> String where T: Show { v.show() }
 - 当前主干 P2 文本拼接与 IO 扩展：内建 `join_text`（`stdlib.text.join` / `stdlib.list.join_strings` 改为委托，整体 O(n)）、`print_err`、`append_file`、`env_get`、`exit`；新增 `stdlib.path` 模块（`join`/`dirname`/`basename`/`extname`/`is_absolute`）与 `stdlib.io` 的 `print_err_line`/`append_text`/`env`/`exit_program`；回归见 `tests/test_v15.py` 12 项双后端差分（详见下方「P2 文本拼接与 IO 扩展」）。
 - 当前主干 P2 LSP 重构能力：`ya lsp` 新增查找引用、重命名（`prepareRename` + `rename`）、文档符号与整篇格式化，并补齐对 P1/P2 新语法的语义支持；回归见 `tests/test_v16.py` 21 项（详见下方「P2 LSP 重构能力」）。
 - 当前主干 P2 依赖版本范围与锁文件：`[dependencies]` 支持语义化版本范围，`ya fetch` 生成 `ya.lock` 实现可复现安装，新增 `ya fetch --locked` / `--update`；回归见 `tests/test_v17.py` 14 项（详见下方「P2 依赖版本范围与锁文件」）。
+- 当前主干 P2 内建类型 `impl`：`Int`/`Float`/`Bool`/`String` 与 `List<T>`/`Option<T>`/`Result<T,E>`/`HashMap<K,V>`/`HashSet<T>` 可写固有 `impl` 与 `impl Trait for`（泛型只接受全泛型形式、内建方法不可覆盖、注册表按编译单元共享）；回归见 `tests/test_v18.py` 21 项（详见下方「P2 内建类型 impl」）。
 
 **Float 文本规则（v0.9 起两端一致）**：`Float` 转文本（`print`、字符串插值、`.to_string()`、列表/记录的文本形式、`json.stringify` 的数值输出）按最短往返十进制数字渲染：非有限值为 `inf`、`-inf`、`nan`；负零为 `-0.0`；十进制指数在 [-4, 16) 内用定点写法且整数值补 `.0`（`1.0`、`1000000000000000.0`、`0.0001`），其余用科学计数法且指数至少两位、正指数带 `+`（`1e+16`、`1.5e-07`、`5e-324`、`1.7976931348623157e+308`）。文本转 `Float`（`"…".to_float()` 与 `try_to_float()`）接受首尾空白、可选 `+`/`-`、`[0-9]+(\.[0-9]*)?` 或 `\.[0-9]+`、可选指数 `[eE][+-]?[0-9]+`；不接受下划线、`inf`/`nan` 文本、十六进制；超出双精度范围时得到 `inf`/`-inf` 或 `0.0`。
 
@@ -357,7 +359,26 @@ fn describe<T>(v: T) -> String where T: Show { v.show() }
   - 锁文件不是合法 TOML、格式版本不认识或记录缺字段时报 `E0003`。
 - **回归**：`tests/test_v17.py` 14 项（范围取值与比较、预发布与构建元数据、非法写法、锁文件往返与格式校验、内容指纹、范围取最高版本与锁文件钉版本、`--locked`/`--update`/路径依赖范围、旧式精确版本文案兼容、远程索引 + 离线 + 指纹被篡改）。
 
-**未实现（计划后续版本）**：接口动态分发（trait 对象）、or-pattern 与 `@` 绑定、泛型记录模式匹配、`let` 解构列表/枚举、通用类型相等的 `assert_eq<T>`、REPL 历史与补全、芽圃 Web 上传/搜索平台与传递依赖解析、内建类型 `impl`、LSP 的 semanticTokens / foldingRange / inlayHints（其余已实现：静态芽圃远程拉取、依赖版本范围与 `ya.lock` 锁文件、在线演练场、语言服务器及其引用/重命名/文档符号/格式化、字面量 `match`、`break`/`continue`、后缀 `?`、函数值/闭包、trait/impl/用户自定义泛型、HashMap/HashSet、json/regex/time/args/path 标准库、下标与复合赋值、迭代协议、高阶集合算法、嵌套模式与解构、显式泛型实参、位运算/移位/幂运算与科学计数法字面量、`ya check --json` 机器可读诊断、文本一次性拼接 `join_text` 与 stderr/追加写/环境变量/退出码/路径工具）。
+**P2 内建类型 `impl`（v0.9 主干，解释器与 JS 后端一致）**：
+
+- **可以写 impl 的内建类型**：`Int`、`Float`、`Bool`、`String`（标量）与 `List<T>`、`Option<T>`、`Result<T,E>`、`HashMap<K,V>`、`HashSet<T>`（泛型；别名 `Map`/`Set` 归一化为 `HashMap`/`HashSet`）。`Void`/`Never` 报 `E0303`「不能写 impl」，未知类型名仍报 `E0304`。
+- **写法**：
+  - 固有方法：`impl Int { fn double(self) -> Int { return self * 2 } }`；
+  - 接口实现：`impl Show for Int { fn show(self) -> String { ... } }`；
+  - 泛型内建类型只接受**全泛型形式**：`impl<T> List<T> { ... }`、`impl<T, E> Result<T, E> { ... }`、`impl<K, V> HashMap<K, V> { ... }`；按具体类型实参特化（`impl List<Int>`、`impl<T> HashMap<T, T>`）与给标量声明类型参数（`impl<T> Int`）都报 `E0301`。
+- **方法解析**：
+  - 内建类型自带的方法表优先且**不可覆盖**：impl 里写与内建方法同名（`Int.to_string`、`List.push`、`List.sort`、`Result.map_err` 等）报 `E0402`；
+  - 同一个内建类型上不允许重名方法（同一 `impl` 内、多个 `impl` 块之间、跨模块都算）报 `E0402`；同一类型对同一接口只能有一份实现；
+  - 调用点先查内建方法表，未命中再查 impl 登记的方法；泛型内建类型的 impl 方法按接收者的类型实参代入（`impl<T> List<T>` 的 `fn first_or(self, fallback: T) -> T` 在 `List<String>` 上要求 `String`，实参类型不符报 `E0302`）；
+  - 泛型约束（`where T: Show`）对内建类型按 impl 登记的接口判定，约束满足时按运行时类型名分派（`Int`/`Float`/`Bool`/`String`/`List`/`Option`/`Result`/`HashMap`/`HashSet`）；
+  - 在泛型 impl 方法体里对 `HashMap<K, V>` / `HashSet<T>` 调用方法时，键/元素类型是类型参数则不在此处判定可哈希性（构造集合的位置已经校验过）。
+- **可见性与隔离**：注册表按**编译单元（Session）**共享——模块 A 的 `impl Int` 对同一程序里的模块 B 可见；不同编译单元互不泄漏（两次独立编译不会看到对方的内建 impl）。REPL 增量输入共享同一张注册表，单条输入失败时整体回滚。
+- **运行时**：解释器与 JS 后端都按 `impl` 块登记方法（键为内建类型的 canonical 名 + 方法名）；直接调用走静态绑定，接口约束下的调用按运行时类型名分派。
+- **语言服务器**：内建类型接收者的成员补全在方法表之外补上 impl 登记的方法。
+- **格式化**：`ya fmt` 把 `impl<T>` 的类型参数列表按紧贴渲染（`impl<T> List<T>`），泛型列表里的嵌套 `<` 同样按泛型开括号处理，格式化保持幂等。
+- **回归**：`tests/test_v18.py` 21 项（标量与泛型固有 impl、别名、`impl Trait for` 与动态分发、跨模块可见与重名拒绝、覆盖内建方法/特化/`Void`/未知类型/参数类型等诊断、编译单元隔离、REPL 增量与回滚、格式化幂等、LSP 成员补全）。
+
+**未实现（计划后续版本）**：接口动态分发（trait 对象）、or-pattern 与 `@` 绑定、泛型记录模式匹配、`let` 解构列表/枚举、通用类型相等的 `assert_eq<T>`、REPL 历史与补全、芽圃 Web 上传/搜索平台与传递依赖解析、LSP 的 semanticTokens / foldingRange / inlayHints（其余已实现：静态芽圃远程拉取、依赖版本范围与 `ya.lock` 锁文件、在线演练场、语言服务器及其引用/重命名/文档符号/格式化、字面量 `match`、`break`/`continue`、后缀 `?`、函数值/闭包、trait/impl/用户自定义泛型、内建类型 `impl`、HashMap/HashSet、json/regex/time/args/path 标准库、下标与复合赋值、迭代协议、高阶集合算法、嵌套模式与解构、显式泛型实参、位运算/移位/幂运算与科学计数法字面量、`ya check --json` 机器可读诊断、文本一次性拼接 `join_text` 与 stderr/追加写/环境变量/退出码/路径工具）。
 
 **测试文件约定**：`ya test` 发现名为 `*_test.ya` 的文件后——① 文件含 `fn main()` 时，按旧模式整文件运行一次 `main`（文件中其他以 `test_` 开头的辅助函数不会被单独拆开）；② 文件不含 `main` 时，按源码顺序发现并逐个运行无参数、省略返回类型的 `fn test_名字()`，每个用例使用新的解释器实例隔离执行，失败不阻断后续用例，最后打印 `测试通过：通过数 / 总数` 并列出未通过用例。默认在 `ya.toml` 所属项目根目录的 `tests/ya/` 下查找（无项目则查当前目录下 `tests/ya`），也可显式传入目录或单个文件路径。`ya fmt` 支持省略路径（默认当前目录）与 `--check` 差异输出。
 

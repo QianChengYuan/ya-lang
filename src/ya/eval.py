@@ -413,6 +413,10 @@ class _Interpreter:
                 type_name = "String"
             elif isinstance(recv, list):
                 type_name = "List"
+            elif isinstance(recv, dict):
+                type_name = "HashMap"
+            elif isinstance(recv, YaSet):
+                type_name = "HashSet"
         impl = self.methods.get((type_name, name))
         if impl is None and self.entry_module is not None:
             self._index_module(self.entry_module)

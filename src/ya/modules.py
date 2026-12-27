@@ -16,6 +16,7 @@ from . import nodes as N
 from .diagnostics import CompileError, Diagnostic, Related, Span
 from .lex import tokenize
 from .parse import parse
+from .types import GENERIC_ALIASES
 
 # 导入时避免顶层循环引用：resolve.Sym 只在类型注解中用到
 from typing import TYPE_CHECKING
@@ -50,6 +51,36 @@ class TypeInfo:
         return None
 
 
+# 可以写 impl 的内建类型（Void / Never 不在其中）：标量与泛型各一组。
+BUILTIN_IMPL_SCALARS = frozenset({"Int", "Float", "Bool", "String"})
+BUILTIN_IMPL_GENERICS = frozenset({"List", "Option", "Result", "HashMap", "HashSet"})
+
+
+def builtin_impl_registry(module: Any) -> dict[str, TypeInfo]:
+    """返回 module 所属编译单元的「内建类型 impl」注册表（canonical 基名 -> 合成 TypeInfo）。
+
+    注册表挂在 Session 上，跨模块共享（模块 A 的 `impl Int` 对模块 B 可见），
+    但不跨编译单元泄漏：每次新建 Session 都是一张空表。没有 Session 的模块
+    （如直接调用 resolve/check 的临时模块）退化成模块私有的一张表。
+    """
+    holder = getattr(module, "session", None) or module
+    registry = getattr(holder, "builtin_impls", None)
+    if registry is None:
+        registry = {}
+        setattr(holder, "builtin_impls", registry)
+    return registry
+
+
+def builtin_impl_type(module: Any, base: str) -> TypeInfo | None:
+    """查内建类型 base 上是否已经有 impl；没有返回 None。"""
+    if module is None:
+        return None
+    registry = getattr(getattr(module, "session", None) or module, "builtin_impls", None)
+    if not registry:
+        return None
+    return registry.get(GENERIC_ALIASES.get(base, base))
+
+
 @dataclass(eq=False)
 class Module:
     """一个已解析源码的模块。"""
@@ -64,6 +95,8 @@ class Module:
     imports: dict[str, "Module"] = field(default_factory=dict)  # 别名 -> 模块
     # 所有 impl 块（供 JavaScript 后端与方法注册使用）
     impls: list[Any] = field(default_factory=list)
+    # 所属编译单元（Session）；内建类型 impl 的注册表挂在它上面
+    session: Any = None
 
 
 def tag_nodes(node: Any, module: Module, _seen: set[int] | None = None) -> None:
@@ -119,6 +152,8 @@ class Session:
         self.by_path: dict[Path, Module] = {}
         self._compiled: set[Module] = set()
         self.project = project
+        # 内建类型 impl 的注册表：canonical 基名（Int / List / ...）-> 合成 TypeInfo
+        self.builtin_impls: dict[str, TypeInfo] = {}
         # 允许调用方（如语言服务器）用内存中的未保存文本覆盖磁盘源码参与编译
         self._source_overrides = {
             Path(k).resolve(): v for k, v in (source_overrides or {}).items()
@@ -156,7 +191,7 @@ class Session:
                     object.__setattr__(d, "source", source if "source" in locals() else "")
             raise
 
-        module = Module(alias, path.name, path, source, program)
+        module = Module(alias, path.name, path, source, program, session=self)
         tag_nodes(program, module)
         self.by_path[path] = module
 

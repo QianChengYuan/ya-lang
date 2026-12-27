@@ -4,6 +4,15 @@
 
 ## 未发布（按新用户体验建议顺序修复）
 
+- P2 内建类型 `impl`（按 `docs/REVIEW.md` 第 5、7 节推进，新增 `tests/test_v18.py` 21 项回归）：
+  - **可写 impl 的内建类型**：`Int`、`Float`、`Bool`、`String`（标量）与 `List<T>`、`Option<T>`、`Result<T,E>`、`HashMap<K,V>`、`HashSet<T>`（泛型；别名 `Map`/`Set` 归一化为 `HashMap`/`HashSet`）；固有方法 `impl Int { ... }` 与接口实现 `impl Show for Int { ... }` 都支持，`Void`/`Never` 报 `E0303`，未知类型名仍报 `E0304`。
+  - **泛型只接受全泛型形式**：`impl<T> List<T>`、`impl<T, E> Result<T, E>`、`impl<K, V> HashMap<K, V>`；按具体类型实参特化（`impl List<Int>`、`impl<T> HashMap<T, T>`）与给标量声明类型参数（`impl<T> Int`）报 `E0301`。
+  - **方法解析**：内建方法表优先且不可覆盖（impl 里写 `Int.to_string`、`List.push`、`Result.map_err` 等同名方法报 `E0402`），同一内建类型不允许重名方法（同一 `impl` 内、多个 `impl` 块之间、跨模块都算）；调用点先查内建方法表再查 impl 登记的方法，泛型 impl 方法按接收者类型实参代入（实参类型不符报 `E0302`）；`where T: Show` 对内建类型按 impl 登记的接口判定，约束满足时按运行时类型名分派（解释器补 `HashMap`/`HashSet` 的运行时类型名，JS 后端 `__typeName` 已覆盖）。
+  - **可见性与隔离**：注册表挂在编译单元（`Session`）上，跨模块可见、不同编译单元互不泄漏；REPL 增量输入共享注册表且单条输入失败时整体回滚；语言服务器的内建类型成员补全补上 impl 登记的方法。
+  - **顺带放宽**：在泛型 impl 方法体里对 `HashMap<K, V>` / `HashSet<T>` 调用方法时，键/元素类型是类型参数则不在此处判定可哈希性（构造集合的位置已经校验过）。
+  - **格式化器**：`ya fmt` 把 `impl<T>` 的类型参数列表按紧贴渲染（`impl<T> List<T>`），并把泛型列表里的嵌套 `<` 视为泛型开括号，保持幂等。
+  - **验收与文档**：`tests/test_v18.py` 21 项（标量与泛型固有 impl、别名、`impl Trait for` 与动态分发、跨模块可见与重名拒绝、覆盖内建方法/特化/`Void`/未知类型/参数类型等诊断、编译单元隔离、REPL 增量与回滚、格式化幂等、LSP 成员补全）双端逐字一致；全量 unittest 200 项（仅既有缺 `setuptools` 的 wheel 用例失败）、`ya fmt --check`（50 个文件）与 `tools/check_docs.py` 通过；文档同步 `docs/SPEC.md`（§9「P2 内建类型 impl」与未实现清单）、`docs/REVIEW.md`（第 0 节推进状态、第 5 节 trait/泛型行、第 7 节 P2 行与下一步）、`docs/PLAN.md`（§10）、`README.md`（主干说明、目录树）、`docs/ERRORS.md`（`E0301`/`E0303`/`E0402` 的新用法）与 `FUTURE.md`。
+
 - P2 依赖版本范围 + lockfile（按 `docs/REVIEW.md` 第 5、7 节推进，新增 `src/ya/versions.py`、`src/ya/lock.py` 与 `tests/test_v17.py` 14 项回归）：
   - **语义化版本范围**：`[dependencies]` 的版本可写 `^1.2.3`（不改动最左侧非零位）、`~1.2.3`/`~1.2`（只允许补丁号变化）、`>=`/`>`/`<=`/`<`/`=`、通配 `1.x`/`1.2.*`/`*`，空格表示「同时满足」、`||` 表示「满足其一」；版本按语义化版本比较，带预发布标识（`1.2.0-beta.1`）的版本低于同版本正式版且默认不满足范围（范围里显式写到同一 `主.次.补丁` 的预发布版本时才参与匹配），构建元数据不参与比较；纯版本号声明保持旧的精确文本匹配（即使不是语义化版本也照旧），写法不合法报 `E0003`。
   - **解析规则**：范围依赖按「本地芽圃目录 → 来源匹配的本地缓存 → 远程索引（配置了索引且非 `--offline`）」在第一个有满足版本的来源里取**最高**满足版本；没有任何版本满足时报 `E0004` 并列出可用版本；路径依赖 `{ path = ..., version = "^1.0.0" }` 只校验本地包版本是否满足范围。

@@ -9,7 +9,7 @@
 
 > v0.5 已落地：`ya.toml` 项目配置、`ya new`、`ya build`（JS 后端 `.mjs` + HTML）以及本地路径/芽圃目录精确版本依赖雏形。
 > v0.6 已落地：基于 Pyodide 的浏览器在线演练场原型（`site/playground.html` 与 GitHub Pages 自动发布）。
-> 主干（未发布）已落地：函数值/lambda/闭包、`trait`/`impl` 与用户自定义泛型（含 `where` 约束）、内建 `HashMap<K,V>`/`HashSet<T>`，以及 `stdlib.json`/`regex`/`time`/`args`；下面只列仍然暂缓的点子。
+> 主干（未发布）已落地：函数值/lambda/闭包、`trait`/`impl` 与用户自定义泛型（含 `where` 约束）、内建类型 `impl`（标量与泛型内建类型的固有方法与接口实现）、内建 `HashMap<K,V>`/`HashSet<T>`，以及 `stdlib.json`/`regex`/`time`/`args`；下面只列仍然暂缓的点子。
 
 | 特性 | 为什么暂缓 | 最早版本 |
 | ---- | ---------- | -------- |

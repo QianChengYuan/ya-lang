@@ -19,7 +19,7 @@ from typing import Any, Optional
 
 from . import nodes as N
 from .diagnostics import CompileError, Diagnostic, Related, Span
-from .modules import Session, TypeInfo
+from .modules import Session, TypeInfo, builtin_impl_type
 from .types import (
     BUILTIN_GENERICS, BUILTIN_SCALARS, GENERIC_ALIASES, GENERIC_ARITY,
     human, instantiate, is_fn_type, is_list, list_elem, make_fn_type,
@@ -1410,6 +1410,9 @@ class _Checker:
             cbase, _ = split_generic(concrete)
             c_ti = (Session.lookup_type(self.module, cbase)
                     if self.module is not None else None)
+            if c_ti is None:
+                # 内建类型通过 impl 实现的接口
+                c_ti = builtin_impl_type(self.module, cbase)
             if c_ti is None or trait_ti.name not in c_ti.traits:
                 self.fail(
                     "E0301",
@@ -1930,10 +1933,23 @@ class _Checker:
             ret = substitute(ret, method_mapping)
         return ret
 
+    def _builtin_impl_method(self, base: str, name: str) -> Optional[tuple[TypeInfo, Any]]:
+        """查内建类型上通过 impl 定义的方法；没有就返回 None。"""
+        ti = builtin_impl_type(self.module, base)
+        if ti is None:
+            return None
+        msym = ti.methods.get(name)
+        return (ti, msym) if msym is not None else None
+
     def _check_user_method(self, ti: TypeInfo, msym, node: N.MethodCall,
                            recv_ty: str) -> str:
         _, args = split_generic(recv_ty)
-        mapping = dict(zip(ti.type_params, args)) if ti.type_params else {}
+        # impl 自己声明的类型参数名优先（内建类型 impl 的参数名与合成 TypeInfo 无关）。
+        impl_decl = getattr(msym, "impl_decl", None)
+        tp_names = list(getattr(impl_decl, "type_params", []) or [])
+        if not tp_names or len(tp_names) != len(args):
+            tp_names = list(ti.type_params)
+        mapping = dict(zip(tp_names, args)) if tp_names else {}
         node.user_method = msym
         if msym.type_params:
             extra = {tp: mapping[tp] for tp in msym.type_params if tp in mapping}
@@ -2084,6 +2100,9 @@ class _Checker:
                 return self._check_list_sort(node, elem)
             info = LIST_METHODS.get(node.name)
             if info is None:
+                found = self._builtin_impl_method("List", node.name)
+                if found is not None:
+                    return self._check_user_method(found[0], found[1], node, recv)
                 self.fail("E0308", f"{human(recv)} 上没有名叫 {node.name} 的方法", node.name_span,
                           "列表可用的方法有：" + "、".join(sorted(LIST_METHODS)) + "。")
             want_args, ret = info
@@ -2101,23 +2120,33 @@ class _Checker:
         base, targs = split_generic(recv)
         if base == "HashMap" and len(targs) == 2:
             k, v = targs
-            if k not in HASHABLE_SCALARS:
+            # 键类型是类型参数时不在这里判定：构造集合的位置已经校验过键类型可哈希。
+            if k not in HASHABLE_SCALARS and k not in self.type_vars:
                 self.fail(
                     "E0302",
                     f"HashMap 的键类型必须是 Int、Float、Bool 或 String，这里却是 {human(k)}",
                     node.receiver.span,
                     "集合按键的哈希值查找元素；可变容器和自定义记录不能作为键。",
                 )
+            if node.name not in MAP_METHODS:
+                found = self._builtin_impl_method("HashMap", node.name)
+                if found is not None:
+                    return self._check_user_method(found[0], found[1], node, recv)
             return self._check_placeholder_method(node, MAP_METHODS, {"$K": k, "$V": v}, "HashMap")
         if base == "HashSet" and len(targs) == 1:
             t = targs[0]
-            if t not in HASHABLE_SCALARS:
+            # 元素类型是类型参数时不在这里判定：构造集合的位置已经校验过元素类型可哈希。
+            if t not in HASHABLE_SCALARS and t not in self.type_vars:
                 self.fail(
                     "E0302",
                     f"HashSet 的元素类型必须是 Int、Float、Bool 或 String，这里却是 {human(t)}",
                     node.receiver.span,
                     "集合按哈希值查找元素；可变容器和自定义记录不能作为元素。",
                 )
+            if node.name not in SET_METHODS:
+                found = self._builtin_impl_method("HashSet", node.name)
+                if found is not None:
+                    return self._check_user_method(found[0], found[1], node, recv)
             return self._check_placeholder_method(node, SET_METHODS, {"$T": t}, "HashSet")
         if base == "Option" and len(targs) == 1:
             t = targs[0]
@@ -2130,6 +2159,10 @@ class _Checker:
                     self.fail("E0301", "ok_or 的错误值没有产生值", node.args[0].span,
                               "传一个具体的错误值，例如 ok_or(\"缺少名字\")。")
                 return make_generic("Result", [t, et])
+            if node.name not in OPTION_METHODS:
+                found = self._builtin_impl_method("Option", node.name)
+                if found is not None:
+                    return self._check_user_method(found[0], found[1], node, recv)
             return self._check_placeholder_method(node, OPTION_METHODS, {"$T": t}, "Option")
         if base == "Result" and len(targs) == 2:
             t, e = targs
@@ -2155,12 +2188,19 @@ class _Checker:
                         f"把函数的参数类型改成 {e}。",
                     )
                 return make_generic("Result", [t, new_e])
+            if node.name not in RESULT_METHODS and node.name != "map_err":
+                found = self._builtin_impl_method("Result", node.name)
+                if found is not None:
+                    return self._check_user_method(found[0], found[1], node, recv)
             return self._check_placeholder_method(node, RESULT_METHODS, {"$T": t, "$E": e}, "Result")
 
         table = METHODS.get(recv, {})
         if table:
             info = table.get(node.name)
             if info is None:
+                found = self._builtin_impl_method(recv, node.name)
+                if found is not None:
+                    return self._check_user_method(found[0], found[1], node, recv)
                 self.fail("E0308", f"{human(recv)} 上没有名叫 {node.name} 的方法", node.name_span,
                           f"{recv} 上可用的方法有：" + "、".join(sorted(table)) + "。")
             want_args, ret = info

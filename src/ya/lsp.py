@@ -41,7 +41,7 @@ from .check import (
 from .diagnostics import CompileError, Span
 from .fmt import format_source
 from .lex import tokenize
-from .modules import Session
+from .modules import Session, builtin_impl_type
 from .parse import parse
 from .types import human
 
@@ -1347,7 +1347,7 @@ class YLanguageServer:
         return _builtin_member_methods(ty)
 
     def _member_methods(self, uri: str, source: str, ty: str, line0: int) -> list[tuple[str, str]]:
-        """成员方法补全：用户自定义类型给 impl/trait 方法，内建类型给方法表。"""
+        """成员方法补全：用户自定义类型给 impl/trait 方法，内建类型给方法表 + impl 扩展方法。"""
         if not ty:
             return []
         for sess in self._analysis_sessions(uri, source, line0):
@@ -1357,7 +1357,21 @@ class YLanguageServer:
             ti = _resolve_type_info(entry, ty)
             if ti is not None:
                 return [(m_name, _fn_signature(sym, m_name)) for m_name, sym in ti.methods.items()]
-        return _builtin_member_methods(ty)
+        out = list(_builtin_member_methods(ty))
+        seen = {m_name for m_name, _ in out}
+        base = ty.split("<", 1)[0].strip()
+        for sess in self._analysis_sessions(uri, source, line0):
+            if sess.entry is None:
+                continue
+            impl_ti = builtin_impl_type(sess.entry, base)
+            if impl_ti is None:
+                continue
+            for m_name, sym in impl_ti.methods.items():
+                if m_name in seen:
+                    continue
+                seen.add(m_name)
+                out.append((m_name, _fn_signature(sym, m_name)))
+        return out
 
     def _signature_help(self, params: dict[str, Any]) -> dict[str, Any] | None:
         uri, _path, source, line0, char0 = self._context(params)

@@ -83,11 +83,11 @@ class ReplSession:
         self._init_state()
 
     def _init_state(self) -> None:
+        self.session = Session(None)
         module = self._new_module("", [])
         self.resolver = new_resolver(module)
         self.checker = new_checker(module)
         self.interpreter = new_interpreter(self.out, self.inp, err=self.err)
-        self.session = Session(None)
 
     def reset(self) -> None:
         """清空当前会话的绑定、函数、类型与导入。"""
@@ -102,9 +102,40 @@ class ReplSession:
             name="<repl>", display="<repl>", path=Path("<repl>"),
             source=source, program=program,
             types=self.types, functions=self.functions, imports=self.imports,
+            session=self.session,
         )
         tag_nodes(program, module)
         return module
+
+    def _snapshot_builtin_impls(self) -> dict[str, tuple[dict[str, Any], dict[str, dict[str, Any]], list[str]]]:
+        """给内建类型 impl 注册表拍快照（回滚时整体还原）。"""
+        registry = getattr(self.session, "builtin_impls", {})
+        return {
+            base: (dict(ti.methods),
+                   {trait: dict(methods) for trait, methods in ti.trait_impls.items()},
+                   list(ti.traits))
+            for base, ti in registry.items()
+        }
+
+    def _restore_builtin_impls(
+        self, snap: dict[str, tuple[dict[str, Any], dict[str, dict[str, Any]], list[str]]],
+    ) -> None:
+        registry = getattr(self.session, "builtin_impls", None)
+        if registry is None:
+            return
+        for base in list(registry):
+            if base not in snap:
+                del registry[base]
+        for base, (methods, trait_impls, traits) in snap.items():
+            ti = registry.get(base)
+            if ti is None:
+                continue
+            ti.methods.clear()
+            ti.methods.update(methods)
+            ti.trait_impls.clear()
+            ti.trait_impls.update({trait: dict(m) for trait, m in trait_impls.items()})
+            ti.traits.clear()
+            ti.traits.extend(traits)
 
     def _snapshot(self) -> dict[str, dict[Any, Any]]:
         return {
@@ -116,6 +147,7 @@ class ReplSession:
             "interp_env": [dict(frame) for frame in self.interpreter.env.frames],
             "interp_functions": dict(self.interpreter.functions),
             "interp_methods": dict(self.interpreter.methods),
+            "builtin_impls": self._snapshot_builtin_impls(),
         }
 
     def _restore(self, snap: dict[str, dict[Any, Any]]) -> None:
@@ -142,6 +174,7 @@ class ReplSession:
         self.interpreter.functions.update(snap["interp_functions"])
         self.interpreter.methods.clear()
         self.interpreter.methods.update(snap.get("interp_methods", {}))
+        self._restore_builtin_impls(snap.get("builtin_impls", {}))
 
     def _show(self, err: CompileError | RuntimeFault, module: Module | None,
               source: str) -> None:

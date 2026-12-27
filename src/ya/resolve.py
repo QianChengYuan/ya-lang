@@ -20,7 +20,10 @@ from typing import Any, Optional
 
 from . import nodes as N
 from .diagnostics import CompileError, Diagnostic, Related, Span
-from .modules import TypeInfo
+from .modules import (
+    BUILTIN_IMPL_GENERICS, BUILTIN_IMPL_SCALARS, TypeInfo, builtin_impl_registry,
+)
+from .types import GENERIC_ALIASES, GENERIC_ARITY
 
 
 def _split_type_name(name: str) -> tuple[str, list[str]]:
@@ -304,10 +307,72 @@ class _Resolver:
             m.sym = sym
             ti.methods[m.name] = sym
 
+    def _builtin_impl_target(self, base: str, args: list[str],
+                             im: N.ImplDecl) -> Optional[TypeInfo]:
+        """内建类型的 impl：返回（或创建）编译单元共享的合成 TypeInfo；不是内建类型返回 None。"""
+        canonical = GENERIC_ALIASES.get(base, base)
+        if canonical in BUILTIN_IMPL_SCALARS:
+            if args or im.type_params:
+                self.fail(
+                    "E0301",
+                    f"内建类型 {canonical} 不带类型参数，impl 也不能声明类型参数",
+                    im.type_span,
+                    f"写成 impl {canonical} {{ ... }}，或 impl 接口名 for {canonical} {{ ... }}。",
+                )
+            arity = 0
+        elif canonical in BUILTIN_IMPL_GENERICS:
+            arity = GENERIC_ARITY[canonical]
+            if len(args) != arity or list(im.type_params) != args:
+                names = [f"T{i + 1}" for i in range(arity)]
+                self.fail(
+                    "E0301",
+                    f"内建泛型类型 {canonical} 的 impl 只能写成全泛型形式",
+                    im.type_span,
+                    f"写成 impl<{', '.join(names)}> {canonical}<{', '.join(names)}> {{ ... }}；"
+                    "内建类型不支持按具体类型实参特化。",
+                )
+        elif base in ("Void", "Never"):
+            self.fail(
+                "E0303", f"「{base}」不能写 impl", im.type_span,
+                "可以给 Int、Float、Bool、String、List、Option、Result、HashMap、HashSet "
+                "或自己声明的类型写 impl。",
+            )
+        else:
+            return None
+        registry = builtin_impl_registry(self.module)
+        ti = registry.get(canonical)
+        if ti is None:
+            ti = TypeInfo(canonical, None, "builtin",
+                          type_params=[f"T{i + 1}" for i in range(arity)])
+            registry[canonical] = ti
+        return ti
+
+    @staticmethod
+    def _builtin_method_names(base: str) -> set[str]:
+        """内建类型自带的成员方法名（impl 不能覆盖它们）。"""
+        from .check import (
+            LIST_METHODS, MAP_METHODS, METHODS, OPTION_METHODS, RESULT_METHODS,
+            SET_METHODS,
+        )
+        if base == "List":
+            return set(LIST_METHODS) | {"sort", "sort_by"}
+        if base == "HashMap":
+            return set(MAP_METHODS)
+        if base == "HashSet":
+            return set(SET_METHODS)
+        if base == "Option":
+            return set(OPTION_METHODS)
+        if base == "Result":
+            return set(RESULT_METHODS) | {"map_err"}
+        return set(METHODS.get(base, {}))
+
     def _register_impl(self, im: N.ImplDecl) -> None:
         type_name = im.type_name
         base, args = _split_type_name(type_name)
-        ti = self._lookup_type(base, im.type_span)
+        ti = self._builtin_impl_target(base, args, im)
+        is_builtin = ti is not None
+        if ti is None:
+            ti = self._lookup_type(base, im.type_span)
         if ti.kind == "trait":
             self.fail("E0303", f"「{base}」是接口，不能用 impl 直接为它写方法",
                       im.type_span, "用 impl 接口名 for 类型名 { ... } 为某个类型实现接口。")
@@ -326,12 +391,30 @@ class _Resolver:
         im.sym = sym
         if self.module is not None:
             self.module.impls.append(im)
+        builtin_names = self._builtin_method_names(ti.name) if is_builtin else set()
         seen: set[str] = set()
         for fn in im.methods:
             if fn.name in seen:
                 self.fail("E0402", f"在 impl {type_name} 里有两个叫「{fn.name}」的方法",
                           fn.name_span, "给其中一个方法换个名字。")
             seen.add(fn.name)
+            if is_builtin and fn.name in builtin_names:
+                self.fail(
+                    "E0402",
+                    f"内建类型 {ti.name} 已经有方法「{fn.name}」，impl 不能覆盖它",
+                    fn.name_span,
+                    f"给方法换个名字；{ti.name} 自带的方法有："
+                    + "、".join(sorted(builtin_names)) + "。",
+                )
+            if is_builtin and fn.name in ti.methods:
+                prev = ti.methods[fn.name]
+                self.fail(
+                    "E0402",
+                    f"类型 {ti.name} 已经有方法「{fn.name}」了",
+                    fn.name_span,
+                    "同一个类型上不能有两个同名方法；给其中一个换个名字。",
+                    (Related(prev.span, f"「{fn.name}」之前在这里定义过"),),
+                )
             if trait_ti is not None:
                 tm = trait_ti.methods.get(fn.name)
                 if tm is None:

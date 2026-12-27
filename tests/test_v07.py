@@ -86,7 +86,8 @@ class LspClient:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     err = b"".join(self._stderr_data).decode("utf-8", errors="replace")
-                    raise AssertionError(f"等待 LSP 消息超时；stderr={err[-500:]}")
+                    summary = [(m.get("method"), m.get("id")) for m in self.messages[-8:]]
+                    raise AssertionError(f"等待 LSP 消息超时；最近收到={summary}；stderr={err[-1500:]}")
                 self.cond.wait(min(remaining, 0.5))
 
     def clear(self) -> None:

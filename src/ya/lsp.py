@@ -252,6 +252,9 @@ class YLanguageServer:
                         "error": {"code": -32601, "message": f"不支持的方法：{method}"},
                     }
         except Exception as exc:  # 保证单个请求失败不会杀死整个语言服务器
+            import traceback
+            traceback.print_exc(file=sys.stderr)
+            sys.stderr.flush()
             if msg_id is not None:
                 return {
                     "jsonrpc": "2.0", "id": msg_id,

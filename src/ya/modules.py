@@ -35,6 +35,13 @@ class TypeInfo:
     fields: list[tuple[str, Span, str, Span]] = field(default_factory=list)
     pub: bool = False
     decl: Any = None
+    type_params: list[str] = field(default_factory=list)
+    # 用户方法：实例方法名 -> Sym；接口（kind="trait"）的声明也放在这里。
+    methods: dict[str, "Sym"] = field(default_factory=dict)
+    # 为这个类型实现的接口：接口名 -> {方法名: Sym}
+    trait_impls: dict[str, dict[str, "Sym"]] = field(default_factory=dict)
+    # 该类型实现的全部接口名（本模块内名字）
+    traits: list[str] = field(default_factory=list)
 
     def variant(self, name: str) -> N.Variant | None:
         for v in self.variants:
@@ -55,6 +62,8 @@ class Module:
     types: dict[str, TypeInfo] = field(default_factory=dict)
     functions: dict[str, "Sym"] = field(default_factory=dict)
     imports: dict[str, "Module"] = field(default_factory=dict)  # 别名 -> 模块
+    # 所有 impl 块（供 JavaScript 后端与方法注册使用）
+    impls: list[Any] = field(default_factory=list)
 
 
 def tag_nodes(node: Any, module: Module, _seen: set[int] | None = None) -> None:

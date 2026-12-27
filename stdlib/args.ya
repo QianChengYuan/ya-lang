@@ -1,0 +1,44 @@
+# stdlib/args.ya —— 命令行参数（由 `ya run 文件.ya -- 参数...` 传入）
+# 说明：不解析成强类型，只提供最常用的读取方式；需要更复杂的选项可基于 all() 自己处理。
+
+pub fn all() -> List<String> {
+    command_args()
+}
+
+pub fn len() -> Int {
+    command_args().len()
+}
+
+pub fn get(index: Int) -> Option<String> {
+    command_args().try_get(index)
+}
+
+pub fn has_flag(flag: String) -> Bool {
+    for arg in command_args() {
+        if arg == flag {
+            return true
+        }
+    }
+    false
+}
+
+# 读取选项的值，支持三种写法：
+#   --name value
+#   --name=value
+#   -n value（把 name 写成 "-n"）
+pub fn value(name: String) -> Option<String> {
+    let argv = command_args()
+    let prefix = name + "="
+    var i = 0
+    while i < argv.len() {
+        let arg = argv.get(i)
+        if arg == name {
+            return argv.try_get(i + 1)
+        }
+        if arg.starts_with(prefix) {
+            return Some(arg.slice(prefix.len(), arg.len()))
+        }
+        i = i + 1
+    }
+    None
+}

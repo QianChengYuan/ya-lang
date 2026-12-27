@@ -98,17 +98,29 @@ class _Parser:
                     td = self.parse_type()
                     td.pub = True
                     items.append(td)
+                elif self.at_kw("trait"):
+                    td = self.parse_trait()
+                    td.pub = True
+                    items.append(td)
+                elif self.at_kw("impl"):
+                    im = self.parse_impl()
+                    im.pub = True
+                    items.append(im)
                 else:
-                    self.error_at(self.cur(), "E0203", "pub 后面只能跟 fn 或 type",
-                                  "写成 pub fn 名字(...) { ... } 或 pub type 名字 = ... 的形式。")
+                    self.error_at(self.cur(), "E0203", "pub 后面只能跟 fn、type、trait 或 impl",
+                                  "写成 pub fn 名字(...) { ... }、pub type 名字 = ... 或 pub trait 名字 { ... } 的形式。")
             elif self.at_kw("fn"):
                 items.append(self.parse_fn())
             elif self.at_kw("type"):
                 items.append(self.parse_type())
+            elif self.at_kw("trait"):
+                items.append(self.parse_trait())
+            elif self.at_kw("impl"):
+                items.append(self.parse_impl())
             else:
                 self.error_at(self.cur(), "E0203",
-                              f"文件最外层只能写函数、type 声明和 use 导入，这里却出现了 {self._describe(self.cur())}",
-                              "用 fn 开头定义函数；声明类型用 type，导入模块用 use。")
+                              f"文件最外层只能写函数、type/trait/impl 声明和 use 导入，这里却出现了 {self._describe(self.cur())}",
+                              "用 fn 开头定义函数；声明类型用 type，声明接口用 trait，为类型写方法用 impl，导入模块用 use。")
         return N.Program(Span(1, 1, 1), items)
 
     def parse_repl_program(self) -> N.Program:
@@ -127,13 +139,25 @@ class _Parser:
                     td = self.parse_type()
                     td.pub = True
                     items.append(td)
+                elif self.at_kw("trait"):
+                    td = self.parse_trait()
+                    td.pub = True
+                    items.append(td)
+                elif self.at_kw("impl"):
+                    im = self.parse_impl()
+                    im.pub = True
+                    items.append(im)
                 else:
-                    self.error_at(self.cur(), "E0203", "pub 后面只能跟 fn 或 type",
-                                  "写成 pub fn 名字(...) { ... } 或 pub type 名字 = ... 的形式。")
+                    self.error_at(self.cur(), "E0203", "pub 后面只能跟 fn、type、trait 或 impl",
+                                  "写成 pub fn 名字(...) { ... }、pub type 名字 = ... 或 pub trait 名字 { ... } 的形式。")
             elif self.at_kw("fn"):
                 items.append(self.parse_fn())
             elif self.at_kw("type"):
                 items.append(self.parse_type())
+            elif self.at_kw("trait"):
+                items.append(self.parse_trait())
+            elif self.at_kw("impl"):
+                items.append(self.parse_impl())
             else:
                 stmt = self.parse_stmt()
                 if stmt is not None:
@@ -157,6 +181,7 @@ class _Parser:
     def parse_type(self) -> N.TypeDecl:
         kw = self.advance()  # type
         name = self._expect_name("类型名")
+        type_params = self._parse_type_params()
         self.expect("=", "等号 =", "类型声明要写成 type 名字 = ... 的形式。")
         variants: list[N.Variant] = []
         fields: list[tuple[str, Span, str, Span]] = []
@@ -195,7 +220,113 @@ class _Parser:
                           "等号后面应该写枚举分支（| 开头）或记录字段（{ } 括起来）",
                           "例如 type Color = | Red | Green，或 type Person = { name: String }。")
             raise AssertionError("unreachable")
-        return N.TypeDecl(_sp(kw), name.text, _sp(name), kind, variants, fields)
+        return N.TypeDecl(_sp(kw), name.text, _sp(name), kind, variants, fields,
+                          type_params=type_params)
+
+    def _parse_type_params(self) -> list[str]:
+        """解析泛型参数列表 <T, U>，没有则返回空列表。"""
+        if not self.at("<"):
+            return []
+        self.advance()
+        params: list[str] = []
+        while True:
+            t = self._expect_name("泛型参数名")
+            if t.text in params:
+                self.error_at(t, "E0402", f"泛型参数「{t.text}」重复了", "每个泛型参数只写一次。")
+            params.append(t.text)
+            if self.at(","):
+                self.advance()
+                if self.at(">"):
+                    break
+                continue
+            break
+        self.expect(">", "右尖括号 >", "泛型参数写完后要补上 >，例如 Box<T>。")
+        return params
+
+    def _parse_where(self) -> list[tuple[str, str]]:
+        """解析可选的 where T: Trait, U: Trait 约束。"""
+        constraints: list[tuple[str, str]] = []
+        if not (self.cur().kind == "IDENT" and self.cur().text == "where"):
+            return constraints
+        self.advance()
+        while True:
+            t = self._expect_name("类型参数名")
+            self.expect(":", "冒号 :", "约束写成 T: Trait 的形式。")
+            trait = self._expect_name("接口名")
+            constraints.append((t.text, trait.text))
+            # 支持 T: A + B
+            while self.at("+") or self.cur().kind == "IDENT" and self.cur().text == "plus":
+                self.advance()
+                more = self._expect_name("接口名")
+                constraints.append((t.text, more.text))
+            if self.at(","):
+                self.advance()
+                continue
+            break
+        return constraints
+
+    def parse_trait(self) -> N.TraitDecl:
+        kw = self.advance()  # trait
+        name = self._expect_name("接口名")
+        self.expect("{", "左花括号 {", "接口写成 trait 名字 { fn 方法(...) -> 类型 ... }。")
+        methods: list[N.TraitMethod] = []
+        while not self.at("}"):
+            if self.at("EOF"):
+                self.error_at(kw, "E0202", "trait 的 { 没有配对的 }", "在接口方法写完后补上 }。")
+            if not self.at_kw("fn"):
+                self.error_at(self.cur(), "E0203", "接口里只能写 fn 方法签名",
+                              "写成 fn 方法名(self) -> 返回类型；不需要写方法体。")
+            fn_tok = self.advance()
+            mname = self._expect_name("方法名")
+            self.expect("(", "左括号 (", "方法名后面要紧跟 (参数列表)。")
+            params: list[N.Param] = []
+            if not self.at(")"):
+                while True:
+                    params.append(self.parse_param(optional_type=True, allow_self=True))
+                    if self.at(","):
+                        self.advance()
+                        continue
+                    break
+            self.expect(")", "右括号 )", "参数列表写完后要补上 )。")
+            ret: str | None = None
+            ret_span: Span | None = None
+            if self.at("->"):
+                self.advance()
+                ret, ret_span = self._parse_type()
+            self._optional_semicolon()
+            methods.append(N.TraitMethod(Span(fn_tok.line, fn_tok.column, 2), mname.text,
+                                         _sp(mname), params, ret, ret_span))
+        self.advance()  # }
+        return N.TraitDecl(_sp(kw), name.text, _sp(name), methods)
+
+    def _parse_type_ref(self) -> tuple[str, Span]:
+        """解析 impl 里引用的类型（可带泛型实参）。"""
+        return self._parse_type()
+
+    def parse_impl(self) -> N.ImplDecl:
+        kw = self.advance()  # impl
+        type_params = self._parse_type_params()
+        first, first_span = self._parse_type_ref()
+        trait_name: str | None = None
+        trait_span: Span | None = None
+        if self.at_kw("for"):
+            self.advance()
+            trait_name, trait_span = first, first_span
+            type_name, type_span = self._parse_type_ref()
+        else:
+            type_name, type_span = first, first_span
+        self.expect("{", "左花括号 {", "impl 块写成 impl 类型 { fn 方法(...) { ... } }。")
+        methods: list[N.FnDecl] = []
+        while not self.at("}"):
+            if self.at("EOF"):
+                self.error_at(kw, "E0202", "impl 的 { 没有配对的 }", "在方法写完后补上 }。")
+            if not self.at_kw("fn"):
+                self.error_at(self.cur(), "E0203", "impl 里只能写 fn 方法",
+                              "写成 fn 方法名(self, ...) { ... }。")
+            methods.append(self.parse_fn(allow_pub=False))
+        self.advance()  # }
+        return N.ImplDecl(_sp(kw), trait_name, trait_span, type_name, type_span,
+                          methods, type_params=type_params)
 
     def _parse_field(self) -> tuple[str, Span, str, Span]:
         fname = self._expect_name("字段名")
@@ -203,14 +334,15 @@ class _Parser:
         ty_text, ty_span = self._parse_type()
         return (fname.text, _sp(fname), ty_text, ty_span)
 
-    def parse_fn(self) -> N.FnDecl:
+    def parse_fn(self, allow_pub: bool = True) -> N.FnDecl:
         fn_tok = self.advance()  # fn
         name_tok = self._expect_name("函数名")
+        type_params = self._parse_type_params()
         self.expect("(", "左括号 (", "函数名后面要紧跟 (参数列表)。")
         params: list[N.Param] = []
         if not self.at(")"):
             while True:
-                params.append(self.parse_param())
+                params.append(self.parse_param(allow_self=True))
                 if self.at(","):
                     self.advance()
                     continue
@@ -221,16 +353,41 @@ class _Parser:
         if self.at("->"):
             self.advance()
             ret, ret_span = self._parse_type()
+        constraints = self._parse_where()
         body = self.parse_block()
         return N.FnDecl(Span(fn_tok.line, fn_tok.column, 2), name_tok.text, _sp(name_tok),
-                        params, ret, ret_span, body)
+                        params, ret, ret_span, body,
+                        type_params=type_params, constraints=constraints)
 
     def _parse_type(self) -> tuple[str, Span]:
         """解析一个类型名，返回 (规范化文本, 覆盖整个类型的 span)。"""
         t = self.cur()
+        if t.kind == "KEYWORD" and t.text == "fn":
+            # 函数类型：fn(Int, String) -> Bool
+            self.advance()
+            self.expect("(", "左括号 (", "函数类型写成 fn(参数类型, ...) -> 返回类型。")
+            params: list[str] = []
+            if not self.at(")"):
+                while True:
+                    p, _ = self._parse_type()
+                    params.append(p)
+                    if self.at(","):
+                        self.advance()
+                        if self.at(")"):
+                            break
+                        continue
+                    break
+            close = self.expect(")", "右括号 )", "函数类型的参数列表要补上 )。")
+            ret = "Void"
+            end_col = close.column + close.length
+            if self.at("->"):
+                self.advance()
+                ret, ret_span = self._parse_type()
+                end_col = ret_span.column + ret_span.length
+            return "fn(" + ",".join(params) + ")->" + ret, Span(t.line, t.column, end_col - t.column)
         if t.kind != "IDENT":
             self.error_at(t, "E0201", "这里应该写一个类型名，例如 Int",
-                          "可用的类型：Int、Float、Bool、String，以及 List<T>、Option<T>、Result<T,E> 和自己声明的类型。")
+                          "可用的类型：Int、Float、Bool、String，以及 List<T>、Option<T>、Result<T,E>、fn(参数类型) -> 返回类型 和自己声明的类型。")
         self.advance()
         text = t.text
         end = _sp(t)
@@ -266,11 +423,18 @@ class _Parser:
         self.error_at(t, "E0201", f"这里应该写{what}，却遇到了{self._describe(t)}", f"补上{what}。")
         raise AssertionError("unreachable")
 
-    def parse_param(self) -> N.Param:
+    def parse_param(self, optional_type: bool = False, allow_self: bool = False) -> N.Param:
         name = self._expect_name("参数名")
+        if allow_self and name.text == "self" and not self.at(":"):
+            return N.Param(Span(name.line, name.column, len(name.text)), name.text,
+                           _sp(name), "", _sp(name), is_self=True)
+        if optional_type and not self.at(":"):
+            return N.Param(Span(name.line, name.column, len(name.text)), name.text,
+                           _sp(name), "", _sp(name))
         self.expect(":", "冒号 :", "参数要写成 名字: 类型 的形式。")
         ty_text, ty_span = self._parse_type()
-        return N.Param(Span(name.line, name.column, len(name.text)), name.text, _sp(name), ty_text, ty_span)
+        return N.Param(Span(name.line, name.column, len(name.text)), name.text, _sp(name),
+                       ty_text, ty_span, is_self=(allow_self and name.text == "self"))
 
     # ---- 块与语句 ----
 
@@ -311,8 +475,11 @@ class _Parser:
         if self.at_kw("for"):
             return self.parse_for()
         if self.at_kw("fn"):
-            self.error_at(t, "E0203", "函数里不能再定义函数",
-                          "把内层函数挪到文件最外层。")
+            # 函数体里可以写局部函数：fn helper(...) { ... }；
+            # 不想起名字时写匿名函数表达式 fn(x: Int) -> Int { ... }。
+            if self.toks[self.i + 1].kind == "IDENT":
+                return self.parse_fn()
+            # 匿名函数当作表达式语句
         if self.at_kw("type") or self.at_kw("use") or self.at_kw("pub"):
             self.error_at(t, "E0203", f"「{t.text}」只能写在文件最外层",
                           "把这条声明挪到所有函数外面。")
@@ -433,9 +600,13 @@ class _Parser:
 
     def parse_postfix(self) -> N.Node:
         node = self.parse_primary()
-        while (self.at(".") or self.at("?")
+        while (self.at(".") or self.at("?") or self.at("(")
                or (self.cur().kind == "IDENT" and self.cur().text == "with"
                    and self.toks[self.i + 1].kind == "{")):
+            if self.at("("):
+                args = self.parse_args()
+                node = N.CallExpr(node.span, node, args)
+                continue
             if self.at("?"):
                 q = self.advance()
                 node = N.TryExpr(_sp(q), node)
@@ -512,6 +683,8 @@ class _Parser:
             return self.parse_if()
         if t.kind == "KEYWORD" and t.text == "match":
             return self.parse_match()
+        if t.kind == "KEYWORD" and t.text == "fn":
+            return self.parse_lambda()
         if t.kind == "KEYWORD" and t.text in _CONSTRUCTORS:
             self.advance()
             args: list[N.Node] = []
@@ -546,6 +719,29 @@ class _Parser:
         self.error_at(t, "E0201", f"这里应该是一个值或表达式，却遇到了{self._describe(t)}",
                       "可以写数字、文本、变量名或函数调用。")
         raise AssertionError("unreachable")
+
+    def parse_lambda(self) -> N.LambdaExpr:
+        """匿名函数表达式：fn(x: Int, y: Int) -> Int { x + y }，参数类型可省略。"""
+        kw = self.advance()  # fn
+        self.expect("(", "左括号 (", "匿名函数写成 fn(参数: 类型, ...) -> 返回类型 { ... }。")
+        params: list[N.Param] = []
+        if not self.at(")"):
+            while True:
+                params.append(self.parse_param(optional_type=True))
+                if self.at(","):
+                    self.advance()
+                    if self.at(")"):
+                        break
+                    continue
+                break
+        self.expect(")", "右括号 )", "匿名函数的参数列表写完后要补上 )。")
+        ret: str | None = None
+        ret_span: Span | None = None
+        if self.at("->"):
+            self.advance()
+            ret, ret_span = self._parse_type()
+        body = self.parse_block()
+        return N.LambdaExpr(_sp(kw), params, ret, ret_span, body)
 
     def _record_lit(self, name_tok: Token, type_name: str | None = None) -> N.RecordLit:
         self.expect("(", "左括号 (")

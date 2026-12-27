@@ -20,7 +20,9 @@ v0.2 新增：
 from __future__ import annotations
 
 import random
+import re
 import sys
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional, TextIO
@@ -67,13 +69,68 @@ class _Continue(Exception):
     """跳到最内层循环下一次迭代的内部信号。"""
 
 
+class _Env:
+    """词法作用域帧链：frames[0] 是最内层。闭包共享外层帧字典。"""
+
+    def __init__(self, frames: list[dict[Sym, Any]]) -> None:
+        self.frames = frames
+
+    def __contains__(self, key: Sym) -> bool:
+        return any(key in frame for frame in self.frames)
+
+    def __getitem__(self, key: Sym) -> Any:
+        for frame in self.frames:
+            if key in frame:
+                return frame[key]
+        raise KeyError(key)
+
+    def __setitem__(self, key: Sym, value: Any) -> None:
+        # var 赋值改到声明它的那一帧；新声明的 Sym 只存在于最内层。
+        for frame in self.frames:
+            if key in frame:
+                frame[key] = value
+                return
+        self.frames[0][key] = value
+
+    def declare(self, key: Sym, value: Any) -> None:
+        # 声明永远绑定在当前最内层帧。递归调用共享同一份 AST，也就共享
+        # 同一个 Sym；如果这里像赋值那样向外层找，内层递归的局部变量会
+        # 覆盖外层同名的局部变量（例如 parse_object 里的 fields）。
+        self.frames[0][key] = value
+
+    def pop(self, key: Sym, default: Any = None) -> Any:
+        for frame in self.frames:
+            if key in frame:
+                return frame.pop(key)
+        return default
+
+
+class FnValue:
+    """函数值：lambda、局部函数，或全局函数/内建函数可作为值的引用。"""
+
+    def __init__(self, params: list[Sym], body: Any, env: Optional[_Env],
+                 name: str = "<lambda>", sym: Any = None,
+                 builtin: Optional[str] = None,
+                 ctor: Optional[tuple[str, str]] = None) -> None:
+        self.params = params
+        self.body = body
+        self.env = env          # None 表示全局函数/内建，调用时走 _call 或内建分支
+        self.name = name
+        self.sym = sym
+        self.builtin = builtin
+        self.ctor = ctor      # (类型名, 分支名)：把构造器当作函数值使用
+
+
 class _Interpreter:
-    def __init__(self, out: TextIO, inp: TextIO) -> None:
+    def __init__(self, out: TextIO, inp: TextIO, args: Optional[list[str]] = None) -> None:
         self.out = out
         self.inp = inp
+        self.args: list[str] = list(args or [])
         self.globals: dict[Sym, Any] = {}
-        self.env: dict[Sym, Any] = self.globals
+        self.env: _Env = _Env([self.globals])
         self.functions: dict[str, Sym] = {}
+        self.methods: dict[tuple[str, str], Sym] = {}
+        self.entry_module: Any = None
         self.call_depth = 0
 
     # ---- 运行时错误 ----
@@ -92,6 +149,13 @@ class _Interpreter:
         for fn in program.items:
             if isinstance(fn, N.FnDecl) and getattr(fn, "sym", None) is not None:
                 self.functions[fn.name] = fn.sym
+                if self.entry_module is None:
+                    self.entry_module = getattr(fn, "module", None)
+        for item in program.items:
+            mod = getattr(item, "module", None)
+            if mod is not None:
+                self._index_module(mod)
+                break
         main_sym = self.functions.get("main")
         if main_sym is None:
             raise CompileError([Diagnostic(
@@ -113,7 +177,10 @@ class _Interpreter:
             if getattr(item, "sym", None) is not None:
                 self.functions[item.name] = item.sym
             return VOID
-        if isinstance(item, (N.TypeDecl, N.UseDecl)):
+        if isinstance(item, (N.TypeDecl, N.UseDecl, N.TraitDecl)):
+            return VOID
+        if isinstance(item, N.ImplDecl):
+            self._index_impl(item)
             return VOID
         if isinstance(item, N.ExprStmt):
             return self._eval_expr(item.expr)
@@ -139,6 +206,50 @@ class _Interpreter:
         else:
             self.env[sym] = value
 
+    def _index_impl(self, im: N.ImplDecl) -> None:
+        owner = getattr(getattr(im, "sym", None), "owner", None)
+        type_name = owner.name if owner is not None else im.type_name.split("<")[0].strip()
+        for fn in im.methods:
+            sym = getattr(fn, "sym", None)
+            if sym is not None:
+                self.methods[(type_name, fn.name)] = sym
+
+    def _index_module(self, module: Any, seen: Optional[set[int]] = None) -> None:
+        if module is None:
+            return
+        if seen is None:
+            seen = set()
+        if id(module) in seen:
+            return
+        seen.add(id(module))
+        for im in getattr(module, "impls", []) or []:
+            self._index_impl(im)
+        for imp in getattr(module, "imports", {}).values():
+            self._index_module(imp, seen)
+
+    def _dispatch(self, recv: Any, name: str, span: Span, node: Any = None) -> Sym:
+        """按运行时类型把接口方法调用分派到具体 impl 方法。"""
+        type_name = getattr(recv, "type_name", None)
+        if type_name is None:
+            if isinstance(recv, bool):
+                type_name = "Bool"
+            elif isinstance(recv, int):
+                type_name = "Int"
+            elif isinstance(recv, float):
+                type_name = "Float"
+            elif isinstance(recv, str):
+                type_name = "String"
+            elif isinstance(recv, list):
+                type_name = "List"
+        impl = self.methods.get((type_name, name))
+        if impl is None and self.entry_module is not None:
+            self._index_module(self.entry_module)
+            impl = self.methods.get((type_name, name))
+        if impl is None:
+            self.fault("E0311", f"类型 {type_name} 没有找到方法「{name}」的实现",
+                       span, "确认该类型已经用 impl 实现了对应接口方法。", node)
+        return impl
+
     def _call(self, sym: Sym, args: list[Any], span: Span) -> Any:
         self.call_depth += 1
         if self.call_depth > 1000:
@@ -149,9 +260,40 @@ class _Interpreter:
         frame: dict[Sym, Any] = {}
         for p, v in zip(fn.params, args):
             frame[p.sym] = v
-        self.env = frame
+        self.env = _Env([frame] + saved.frames)
         try:
             result = self._eval_block(fn.body, new_frame=False)
+        except _Return as ret:
+            result = ret.value if ret.value is not None else VOID
+        finally:
+            self.env = saved
+            self.call_depth -= 1
+        return VOID if result is VOID else result
+
+    def _call_fnvalue(self, fnval: Any, args: list[Any], span: Span,
+                      node: Any = None) -> Any:
+        if not isinstance(fnval, FnValue):
+            self.fault("E0302", "这个值不是函数，不能调用", span,
+                       "确认赋值的是函数；用 fn 类型标注这个变量。", node)
+        if fnval.builtin is not None:
+            return self._eval_builtin(fnval.builtin, args, span, node)
+        if fnval.ctor is not None:
+            type_name, variant = fnval.ctor
+            return EnumValue(type_name, variant, tuple(args))
+        if fnval.env is None and fnval.sym is not None:
+            return self._call(fnval.sym, args, span)
+        self.call_depth += 1
+        if self.call_depth > 1000:
+            self.call_depth -= 1
+            self.fault("E0702", "函数调用的层数太深了（超过 1000 层），可能是无限递归",
+                       span, "检查递归函数有没有写出会结束的条件。")
+        saved = self.env
+        frame: dict[Sym, Any] = {}
+        for p, v in zip(fnval.params, args):
+            frame[p] = v
+        self.env = _Env([frame] + fnval.env.frames)
+        try:
+            result = self._eval_block(fnval.body, new_frame=False)
         except _Return as ret:
             result = ret.value if ret.value is not None else VOID
         finally:
@@ -164,21 +306,33 @@ class _Interpreter:
     def _eval_block(self, block: N.Block, new_frame: bool = True) -> Any:
         # 环境以 Sym 对象为键：不同作用域里同名的变量是不同的 Sym，天然支持遮蔽；
         # 块内给外层变量赋值（var）会直接改到外层的 Sym，效果与源码一致。
-        result: Any = VOID
-        items = block.items
-        for i, item in enumerate(items):
-            is_last = i == len(items) - 1
-            if isinstance(item, N.ExprStmt):
-                value = self._eval_expr(item.expr)
-                result = value if is_last else VOID
-            else:
-                self._eval_stmt(item)
-                result = VOID
-        return result
+        saved = self.env
+        if new_frame:
+            self.env = _Env([{}] + saved.frames)
+        try:
+            result: Any = VOID
+            items = block.items
+            for i, item in enumerate(items):
+                is_last = i == len(items) - 1
+                if isinstance(item, N.ExprStmt):
+                    value = self._eval_expr(item.expr)
+                    result = value if is_last else VOID
+                else:
+                    self._eval_stmt(item)
+                    result = VOID
+            return result
+        finally:
+            if new_frame:
+                self.env = saved
 
     def _eval_stmt(self, node: Any) -> None:
+        if isinstance(node, N.FnDecl):
+            fnval = FnValue([p.sym for p in node.params], node.body, self.env,
+                            name=node.name, sym=node.sym)
+            self.env.declare(node.sym, fnval)
+            return
         if isinstance(node, N.VarDecl):
-            self.env[node.sym] = self._eval_expr(node.value)
+            self.env.declare(node.sym, self._eval_expr(node.value))
             return
         if isinstance(node, N.Assign):
             self._store(node.target.sym, self._eval_expr(node.value))
@@ -216,13 +370,17 @@ class _Interpreter:
             else:
                 values = list(self._eval_expr(iterable))
             for v in values:
-                self.env[node.var.sym] = v
+                saved = self.env
+                iter_frame: dict[Sym, Any] = {node.var.sym: v}
+                self.env = _Env([iter_frame] + saved.frames)
                 try:
                     self._eval_block(node.body, new_frame=False)
                 except _Break:
                     break
                 except _Continue:
                     continue
+                finally:
+                    self.env = saved
             return
         if isinstance(node, N.Block):
             self._eval_block(node)
@@ -246,7 +404,17 @@ class _Interpreter:
         if isinstance(node, N.VarRef):
             if node.sym.kind == "ctor":
                 type_name = node.sym.owner.name if node.sym.owner is not None else node.sym.ty
-                return EnumValue(type_name, node.sym.variant, ())
+                variant = node.sym.variant or node.sym.name
+                if node.sym.arity and node.sym.arity > 0:
+                    # 带字段的构造器当作值：Circle 表示 fn(Float) -> Shape。
+                    return FnValue([], None, None, name=node.sym.name,
+                                   ctor=(type_name, variant))
+                return EnumValue(type_name, variant, ())
+            if node.sym.kind == "fn" and node.sym not in self.env:
+                # 把一个具名函数当作值使用（不立即调用）。
+                return FnValue([], None, None, name=node.sym.name, sym=node.sym)
+            if node.sym.kind == "builtin" and node.sym not in self.env:
+                return FnValue([], None, None, name=node.sym.name, builtin=node.sym.name)
             return self._load(node.sym)
         if isinstance(node, N.Unary):
             return self._eval_unary(node)
@@ -259,6 +427,11 @@ class _Interpreter:
             return self._eval_binary(node)
         if isinstance(node, N.Call):
             return self._eval_call(node)
+        if isinstance(node, N.CallExpr):
+            return self._eval_call_expr(node)
+        if isinstance(node, N.LambdaExpr):
+            return FnValue([p.sym for p in node.params], node.body, self.env,
+                           name="<lambda>", sym=node.sym)
         if isinstance(node, N.MethodCall):
             return self._eval_method(node)
         if isinstance(node, N.Block):
@@ -317,7 +490,7 @@ class _Interpreter:
         try:
             fields = scrut.fields if isinstance(scrut, EnumValue) else ()
             for b, v in zip(chosen.bindings, fields):
-                self.env[b.sym] = v
+                self.env.declare(b.sym, v)
                 added.append(b.sym)
             return self._eval_expr(chosen.body)
         finally:
@@ -351,6 +524,13 @@ class _Interpreter:
             return repr(value)
         if isinstance(value, list):
             return "[" + ", ".join(self._to_text(v, quote=True) for v in value) + "]"
+        if isinstance(value, dict):
+            inner = ", ".join(
+                f"{self._to_text(k, quote=True)}: {self._to_text(v, quote=True)}"
+                for k, v in value.items())
+            return "{" + inner + "}"
+        if isinstance(value, (set, frozenset)):
+            return "{" + ", ".join(self._to_text(v, quote=True) for v in value) + "}"
         if isinstance(value, EnumValue):
             if not value.fields:
                 return value.variant
@@ -360,6 +540,8 @@ class _Interpreter:
             inner = ", ".join(f"{k}: {self._to_text(v, quote=True)}"
                               for k, v in value.fields.items())
             return f"{value.type_name}({inner})"
+        if isinstance(value, FnValue):
+            return f"<fn {value.name}>"
         if value is VOID:
             return "无返回值"
         return str(value)
@@ -452,23 +634,46 @@ class _Interpreter:
         raise AssertionError(op)
 
     def _eval_call(self, node: N.Call) -> Any:
-        return self._eval_invocation(node.sym, node.name, node.args, node.span, node)
+        sym = node.sym
+        if sym.kind in ("fn", "builtin", "ctor"):
+            if sym.kind == "fn" and sym in self.env:
+                # 局部函数是闭包值，必须带着捕获的词法环境调用。
+                callee = self._load(sym)
+                values = [self._eval_expr(a) for a in node.args]
+                return self._call_fnvalue(callee, values, node.span, node)
+            return self._eval_invocation(sym, node.name, node.args, node.span, node)
+        callee = self._load(sym)
+        values = [self._eval_expr(a) for a in node.args]
+        return self._call_fnvalue(callee, values, node.span, node)
+
+    def _eval_call_expr(self, node: N.CallExpr) -> Any:
+        callee = self._eval_expr(node.callee)
+        values = [self._eval_expr(a) for a in node.args]
+        return self._call_fnvalue(callee, values, node.span, node)
 
     def _eval_invocation(self, sym: Sym, name: str,
                          args: list[N.Node], span: Span, node: Any = None) -> Any:
         values = [self._eval_expr(a) for a in args]
         if sym.kind == "builtin":
-            if sym.name == "print":
+            return self._eval_builtin(sym.name, values, span, node)
+        if sym.kind == "ctor":
+            type_name = sym.owner.name if sym.owner is not None else sym.ty
+            return EnumValue(type_name, name, tuple(values))
+        return self._call(sym, values, span)
+
+    def _eval_builtin(self, name: str, values: list[Any], span: Span,
+                      node: Any = None) -> Any:
+        if name == "print":
                 text = " ".join(self._to_text(a) for a in values)
                 self.out.write(text + "\n")
                 return VOID
-            if sym.name == "input":
+        if name == "input":
                 line = self.inp.readline()
                 if line == "":
                     self.fault("E0704", "程序在等待输入，但输入已经结束了", span,
                                "确认运行时提供了足够的输入，或者用重定向把输入文件传给 ya run。", node)
                 return line.rstrip("\r\n")
-            if sym.name == "read_file":
+        if name == "read_file":
                 path = Path(values[0])
                 try:
                     if not path.is_file():
@@ -476,23 +681,52 @@ class _Interpreter:
                     return EnumValue("Result", "Ok", (path.read_text(encoding="utf-8"),))
                 except (OSError, UnicodeDecodeError) as exc:
                     return EnumValue("Result", "Err", (f"读文件失败：{exc}",))
-            if sym.name == "write_file":
+        if name == "write_file":
                 path = Path(values[0])
                 try:
                     path.write_text(values[1], encoding="utf-8", newline="\n")
                     return EnumValue("Result", "Ok", (True,))
                 except OSError as exc:
                     return EnumValue("Result", "Err", (f"写文件失败：{exc}",))
-            if sym.name == "random":
+        if name == "random":
                 return random.random()
-            if sym.name == "abort":
+        if name in ("HashMap", "Map"):
+                return {}
+        if name in ("HashSet", "Set"):
+                return set()
+        if name == "command_args":
+                return list(self.args)
+        if name == "time_now":
+                return int(time.time())
+        if name == "time_now_ms":
+                return int(time.time() * 1000)
+        if name == "from_code_point":
+                code = values[0]
+                if 0 <= code <= 0x10FFFF and not (0xD800 <= code <= 0xDFFF):
+                    return EnumValue("Option", "Some", (chr(code),))
+                return EnumValue("Option", "None")
+        if name.startswith("regex_"):
+                pattern = values[0]
+                text = values[1]
+                try:
+                    compiled = re.compile(pattern)
+                except re.error as exc:
+                    return EnumValue("Result", "Err", (f"正则表达式无效：{exc}",))
+                if name == "regex_matches":
+                    return EnumValue("Result", "Ok", (compiled.search(text) is not None,))
+                if name == "regex_find_all":
+                    found = [m.group(0) for m in compiled.finditer(text)]
+                    return EnumValue("Result", "Ok", (found,))
+                if name == "regex_replace":
+                    replaced = compiled.sub(lambda _m: values[2], text)
+                    return EnumValue("Result", "Ok", (replaced,))
+                if name == "regex_split":
+                    return EnumValue("Result", "Ok", (compiled.split(text),))
+                raise AssertionError(name)
+        if name in ("abort", "panic"):
                 self.fault("E0706", f"断言失败：{values[0]}", span,
                            "检查断言条件或输入数据；assert_* 失败说明程序没有满足预期。", node)
-            raise AssertionError(sym.name)
-        if sym.kind == "ctor":
-            type_name = sym.owner.name if sym.owner is not None else sym.ty
-            return EnumValue(type_name, name, tuple(values))
-        return self._call(sym, values, span)
+        raise AssertionError(name)
 
     def _eval_string_method(self, recv: str, name: str, node: N.MethodCall) -> Any:
         span = node.name_span
@@ -525,6 +759,25 @@ class _Interpreter:
                 self.fault("E0703", f"没法把文本「{recv}」转成小数 Float", span,
                            '确认文本里写的是一个数，例如 "3.14".to_float()；空文本和带字母的文本都转不了。',
                            node)
+        if name == "try_to_int":
+            text = recv.strip()
+            body = text[1:] if text[:1] in "+-" else text
+            if not body.isdigit() or not body.isascii():
+                return EnumValue("Option", "None")
+            value = int(text)
+            if value < INT_MIN or value > INT_MAX:
+                return EnumValue("Option", "None")
+            return EnumValue("Option", "Some", (value,))
+        if name == "try_to_float":
+            try:
+                return EnumValue("Option", "Some", (float(recv.strip()),))
+            except ValueError:
+                return EnumValue("Option", "None")
+        if name == "try_at":
+            idx = args[0]
+            if idx < 0 or idx >= len(recv):
+                return EnumValue("Option", "None")
+            return EnumValue("Option", "Some", (recv[idx],))
         if name == "at":
             idx = args[0]
             if idx < 0 or idx >= len(recv):
@@ -563,6 +816,15 @@ class _Interpreter:
         recv = self._eval_expr(node.receiver)
         name = node.name
         span = node.name_span
+        user = getattr(node, "user_method", None)
+        if user is not None:
+            values = [recv]
+            values.extend(self._eval_expr(a) for a in node.args)
+            target = user
+            if isinstance(getattr(user, "decl", None), N.TraitMethod):
+                # 通过接口约束（类型变量）调用：按运行时类型动态分派。
+                target = self._dispatch(recv, name, span, node)
+            return self._call(target, values, span)
         if isinstance(recv, str):
             return self._eval_string_method(recv, name, node)
         if isinstance(recv, list):
@@ -598,6 +860,104 @@ class _Interpreter:
             if name == "contains":
                 target = self._eval_expr(node.args[0])
                 return any(item == target for item in recv)
+            if name == "try_get":
+                idx = self._eval_expr(node.args[0])
+                if idx < 0 or idx >= len(recv):
+                    return EnumValue("Option", "None")
+                return EnumValue("Option", "Some", (recv[idx],))
+            raise AssertionError(name)
+        if isinstance(recv, dict):
+            if name == "len":
+                return len(recv)
+            if name == "is_empty":
+                return len(recv) == 0
+            if name == "get":
+                key = self._eval_expr(node.args[0])
+                if key in recv:
+                    return EnumValue("Option", "Some", (recv[key],))
+                return EnumValue("Option", "None")
+            if name == "contains_key":
+                return self._eval_expr(node.args[0]) in recv
+            if name == "insert":
+                key = self._eval_expr(node.args[0])
+                val = self._eval_expr(node.args[1])
+                had = key in recv
+                old = recv.get(key)
+                recv[key] = val
+                return EnumValue("Option", "Some", (old,)) if had else EnumValue("Option", "None")
+            if name == "remove":
+                key = self._eval_expr(node.args[0])
+                if key in recv:
+                    return EnumValue("Option", "Some", (recv.pop(key),))
+                return EnumValue("Option", "None")
+            if name == "keys":
+                return list(recv.keys())
+            if name == "values":
+                return list(recv.values())
+            if name == "clear":
+                recv.clear()
+                return VOID
+            raise AssertionError(name)
+        if isinstance(recv, set):
+            if name == "len":
+                return len(recv)
+            if name == "is_empty":
+                return len(recv) == 0
+            if name == "contains":
+                return self._eval_expr(node.args[0]) in recv
+            if name == "insert":
+                val = self._eval_expr(node.args[0])
+                if val in recv:
+                    return False
+                recv.add(val)
+                return True
+            if name == "remove":
+                val = self._eval_expr(node.args[0])
+                if val in recv:
+                    recv.remove(val)
+                    return True
+                return False
+            if name == "clear":
+                recv.clear()
+                return VOID
+            raise AssertionError(name)
+        if isinstance(recv, EnumValue) and recv.type_name in ("Option", "Result"):
+            if recv.type_name == "Option":
+                if name == "is_some":
+                    return recv.variant == "Some"
+                if name == "is_none":
+                    return recv.variant == "None"
+                if name == "unwrap_or":
+                    if recv.variant == "Some":
+                        return recv.fields[0]
+                    return self._eval_expr(node.args[0])
+                if name == "ok_or":
+                    if recv.variant == "Some":
+                        return EnumValue("Result", "Ok", (recv.fields[0],))
+                    return EnumValue("Result", "Err", (self._eval_expr(node.args[0]),))
+            else:
+                if name == "is_ok":
+                    return recv.variant == "Ok"
+                if name == "is_err":
+                    return recv.variant == "Err"
+                if name == "unwrap_or":
+                    if recv.variant == "Ok":
+                        return recv.fields[0]
+                    return self._eval_expr(node.args[0])
+                if name == "ok":
+                    if recv.variant == "Ok":
+                        return EnumValue("Option", "Some", (recv.fields[0],))
+                    return EnumValue("Option", "None")
+                if name == "err":
+                    if recv.variant == "Err":
+                        return EnumValue("Option", "Some", (recv.fields[0],))
+                    return EnumValue("Option", "None")
+                if name == "map_err":
+                    fnval = self._eval_expr(node.args[0])
+                    if recv.variant == "Ok":
+                        return recv
+                    new_err = self._call_fnvalue(fnval, [recv.fields[0]], node.span, node)
+                    return EnumValue("Result", "Err", (new_err,))
             raise AssertionError(name)
         if name == "to_string":
             return self._to_text(recv)
@@ -615,17 +975,21 @@ class _Interpreter:
 
 
 def new_interpreter(out: Optional[TextIO] = None,
-                    inp: Optional[TextIO] = None) -> _Interpreter:
+                    inp: Optional[TextIO] = None,
+                    args: Optional[list[str]] = None) -> _Interpreter:
     """创建一个可跨多次输入复用的求值器（REPL 会话用）。"""
     return _Interpreter(out if out is not None else sys.stdout,
-                        inp if inp is not None else sys.stdin)
+                        inp if inp is not None else sys.stdin,
+                        args=args)
 
 
 def evaluate_function(program: N.Program, fn_name: str, out: Optional[TextIO] = None,
-                      inp: Optional[TextIO] = None) -> None:
+                      inp: Optional[TextIO] = None,
+                      args: Optional[list[str]] = None) -> None:
     """在新的解释器状态中调用指定无参函数（供 ya test 隔离执行独立测试用例）。"""
     interp = _Interpreter(out if out is not None else sys.stdout,
-                          inp if inp is not None else io.StringIO(""))
+                          inp if inp is not None else io.StringIO(""),
+                          args=args)
     for fn in program.items:
         if isinstance(fn, N.FnDecl) and getattr(fn, "sym", None) is not None:
             interp.functions[fn.name] = fn.sym
@@ -644,9 +1008,11 @@ def evaluate_function(program: N.Program, fn_name: str, out: Optional[TextIO] = 
 
 
 def evaluate(program: N.Program, out: Optional[TextIO] = None,
-             inp: Optional[TextIO] = None) -> Any:
+             inp: Optional[TextIO] = None,
+             args: Optional[list[str]] = None) -> Any:
     """执行类型检查后的程序（调用 main），返回 main 的返回值或 None。"""
     interp = _Interpreter(out if out is not None else sys.stdout,
-                          inp if inp is not None else sys.stdin)
+                          inp if inp is not None else sys.stdin,
+                          args=args)
     interp.run_program(program)
     return None

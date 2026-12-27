@@ -87,6 +87,29 @@ class Call(Node):
 
 
 @dataclass
+class CallExpr(Node):
+    """把任意算出函数值的表达式直接调用：f(x)、make()(x)、(f)(x)。"""
+
+    callee: Node
+    args: list[Node]
+    sym: Any = field(default=None, init=False)  # 检查阶段：若被调值是具名函数则回填
+
+
+@dataclass
+class LambdaExpr(Node):
+    """匿名函数：fn(x: Int) -> Int { x * 2 }。参数类型可省略，由期望的 fn 类型推断。"""
+
+    params: list["Param"]
+    ret: Optional[str]
+    ret_span: Optional[Span]
+    body: "Block"
+    type_params: list[str] = field(default_factory=list)
+    param_types: list[str] = field(default_factory=list, init=False)
+    sym: Any = field(default=None, init=False)
+    lambda_id: int = 0
+
+
+@dataclass
 class MethodCall(Node):
     receiver: Node
     name: str
@@ -180,6 +203,7 @@ class Param(Node):
     name_span: Span
     type_name: str
     type_span: Span = None  # type: ignore[assignment]
+    is_self: bool = False
     sym: Any = field(default=None, init=False)
 
 
@@ -231,6 +255,8 @@ class FnDecl(Node):
     ret_span: Optional[Span]
     body: Block
     pub: bool = False
+    type_params: list[str] = field(default_factory=list)
+    constraints: list[tuple[str, str]] = field(default_factory=list)
     param_types: list[str] = field(default_factory=list, init=False)
     sym: Any = field(default=None, init=False)
 
@@ -252,6 +278,43 @@ class TypeDecl(Node):
     kind: str
     variants: list[Variant]
     fields: list[tuple[str, Span, str, Span]]
+    pub: bool = False
+    type_params: list[str] = field(default_factory=list)
+    sym: Any = field(default=None, init=False)
+
+
+@dataclass
+class TraitMethod(Node):
+    """接口里只声明签名、不写函数体的方法。"""
+
+    name: str
+    name_span: Span
+    params: list["Param"]
+    ret: Optional[str]
+    ret_span: Optional[Span]
+    param_types: list[str] = field(default_factory=list, init=False)
+    sym: Any = field(default=None, init=False)
+
+
+@dataclass
+class TraitDecl(Node):
+    name: str
+    name_span: Span
+    methods: list[TraitMethod]
+    pub: bool = False
+    sym: Any = field(default=None, init=False)
+
+
+@dataclass
+class ImplDecl(Node):
+    """impl 块：impl Person { ... } 或 impl Show for Person { ... }。"""
+
+    trait_name: Optional[str]
+    trait_span: Optional[Span]
+    type_name: str
+    type_span: Span
+    methods: list[FnDecl]
+    type_params: list[str] = field(default_factory=list)
     pub: bool = False
     sym: Any = field(default=None, init=False)
 

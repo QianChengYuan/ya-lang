@@ -87,7 +87,7 @@
 
 ### 3.2 词法规则
 
-- **关键字**共 24 个（英文关键字为主）：`fn`、`let`、`var`、`if`、`else`、`match`、`for`、`in`、`while`、`return`、`break`、`continue`、`type`、`use`、`pub`、`true`、`false`、`and`、`or`、`not`、`Some`、`None`、`Ok`、`Err`。（`main` 是约定的入口函数名，不算关键字；枚举的各分支用竖线 `|` 分隔，源码里不写「或」字。）用英文关键字是为了敲代码时不必切输入法；中文读者从报错里就能学会它们的意思。
+- **关键字**共 26 个（英文关键字为主）：`fn`、`let`、`var`、`if`、`else`、`match`、`for`、`in`、`while`、`return`、`break`、`continue`、`type`、`use`、`pub`、`true`、`false`、`and`、`or`、`not`、`trait`、`impl`、`Some`、`None`、`Ok`、`Err`。（`main` 是约定的入口函数名，不算关键字；`where`、`self` 为上下文关键字；枚举的各分支用竖线 `|` 分隔，源码里不写「或」字。）用英文关键字是为了敲代码时不必切输入法；中文读者从报错里就能学会它们的意思。
 - **标识符**支持中文，规则是 Unicode 字母或下划线开头，后面可跟字母、数字、下划线，例如 `let 姓名 = "小芽"`；中英文标识符可以在同一文件、同一表达式里自由混用。
 - **官方风格约定**：官方示例、标准库与包生态统一使用**英文标识符**（整齐、好检索、便于国际传播）；中文标识符是语言能力而非官方风格，写给自己看的脚本随你喜欢。字符串内容和报错信息则始终是中文。
 - **注释**：`#` 开头到行尾，写什么都没有后果。
@@ -110,18 +110,19 @@
 | 类型 | 写法示例 | 说明 |
 | ---- | -------- | ---- |
 | 列表 | `List<Int>` | 有序、可增长，同一列表元素类型一致 |
-| 映射 | `Map<String, Int>`（尚未实现） | 目标为键值对集合、键必须可比较；内建泛型 `Map<K, V>` 尚未实现，当前用 `stdlib/map.ya` 的 `StrIntMap`（原名 IntMap）满足 String→Int 轻量场景 |
-| 记录 | `type Person = { name: String, age: Int }` | 有名字段的数据袋子 |
+| 映射 | `HashMap<String, Int>` | 内建泛型键值对集合，键限 `Int`/`Float`/`Bool`/`String`；`get/insert/remove/contains_key/keys/values/clear`，`insert`/`remove` 返回旧值 `Option<V>`；另保留 `stdlib/map.ya` 的 `StrIntMap` 满足 String→Int 不可变轻量场景 |
+| 集合 | `HashSet<Int>` | 内建泛型哈希集合，元素限 `Int`/`Float`/`Bool`/`String`；`contains/insert/remove/clear`，`insert`/`remove` 返回 `Bool` |
+| 记录 | `type Person = { name: String, age: Int }` | 有名字段的数据袋子；支持泛型记录 `type Box<T> = { value: T }` |
 | 枚举（和类型） | `type Shape = Circle(Float)` 与 `Rect(Float, Float)` | 只能是列出的几种情况之一，源码中分支之间用竖线分隔（见 3.4 示例） |
 | 可选 | `Option<T>` | 要么 `Some(值)`，要么 `None`，替代空值 |
 | 结果 | `Result<T, E>` | 要么成功 `Ok(值)`，要么失败 `Err(原因)` |
-| 函数 | `fn(Int, Int) -> Int`（尚未实现） | 目标设计为一等公民、可作参数与返回值；当前函数不能当值使用（报 E0301），计划 v1.0 之后实现 |
+| 函数 | `fn(Int, Int) -> Int` | 一等公民：可作参数、返回值与变量标注；支持具名函数值、lambda、嵌套函数与闭包，带字段枚举构造器也可当函数值 |
 
 **类型规则**
 
 - **局部类型可推导**：`let count = 3` 编译器自动知道是 `Int`，不必写注解；但函数参数和返回值**必须**写明类型，这样报错才有清晰的依据。
 - **禁止隐式转换**：`Int` 和 `Float` 不能直接混算，要写 `3.to_float()`；`String` 和任何非文本都不能用 `+` 拼接。
-- **泛型先窄后宽**：`List<T>`、`Option<T>`、`Result<T, E>` 这三个内建泛型已实现且可嵌套；用户自定义泛型函数与带约束的泛型（类似接口）均留待 v1.0 之后（见 `FUTURE.md`）。
+- **泛型与接口**：内建泛型 `List<T>`、`Option<T>`、`Result<T, E>`、`HashMap<K, V>`、`HashSet<T>` 均可嵌套；用户自定义泛型类型/函数、泛型 `impl<T>`、`trait` 接口 + `impl Trait for Type`/固有 `impl` 与 `where T: 接口名` 约束均已实现，调用处自动推断泛型实参；接口暂不做动态分发（见 `FUTURE.md`）。
 - **穷尽性检查**：对枚举做 `match` 时，编译器必须确认所有情况都覆盖了，漏写一种就报错。
 - **不可变默认**：`let` 一旦绑定不可重新赋值，`var` 才允许。
 
@@ -255,7 +256,7 @@ fn main() {
 - 程序入口约定为 `main` 函数，所在文件由 `ya.toml` 的 `entry` 指定。
 - 依赖与版本写在 `ya.toml` 里；支持本地路径依赖、本地芽圃目录（`YA_NURSERY`）以及 v0.8 落地的静态芽圃远程拉取（`[registry].url` + sha256 校验 + 本地缓存 + `ya fetch`/`ya pack`），均为精确版本匹配；语义化版本范围留待 v1.0 之后。
 
-### 3.7 标准库首批清单（只做六个模块）
+### 3.7 标准库清单（v0.3 首批六个 + 主干新增四个）
 
 | 模块（英文名） | 内容 | 为什么要它 |
 | ---- | ---- | ---------- |
@@ -265,8 +266,12 @@ fn main() {
 | `math` 数学 | 绝对值、最值、floor/ceil、平方根（Result）、幂、随机小数/整数、clamp | 做题和小游戏需要 |
 | `io` 输入输出 | 读写文本文件（Result）等 | 让程序能和外部文件交互 |
 | `test` 测试 | `assert_eq_int`/`assert_eq_string`/`assert_true`/`assert_false`/`fail` 等断言 | 普通人也能给自己的程序写检查 |
+| `args` 参数 | `all`/`len`/`get`/`has_flag`/`value` 读取命令行参数（`ya run 文件.ya -- 参数...` 与 Node 产物透传） | 写实用 CLI 绕不开 |
+| `json` 数据 | `Json` 类型体系（null/bool/int/float/string/array/object）与 `parse`/`stringify`/构造/读取函数，错误用 `Result` | 与外部数据交换的标准格式 |
+| `regex` 正则 | `matches`/`find_all`/`replace`/`split`，非法正则返回 `Err(原因)` 而非中止程序 | 文本处理常用能力 |
+| `time` 时间 | `now`/`now_ms`/`elapsed_ms` 当前时间戳与耗时测量 | 计时、测性能、日志时间 |
 
-模块名与函数名用英文，中文文档里给用途说明。高阶 `map/filter/sort` 依赖自定义泛型或一等函数，留待后续（见 `FUTURE.md`）。
+模块名与函数名用英文，中文文档里给用途说明。主干已具备闭包与自定义泛型，通用高阶集合算法 `map/filter/sort` 的标准库补充仍按真实需求逐步加入（见 `FUTURE.md`）。
 
 ---
 
@@ -343,9 +348,9 @@ ya-lang/
 │   ├── repl.py           # 交互式 REPL
 │   └── cli.py            # 命令行入口
 ├── tools/                # build_site.py（网站/演练场构建）与 check_docs.py（文档口径检查）
-├── stdlib/               # 六个 .ya 标准库模块（打包为 ya.stdlib 子包数据）
+├── stdlib/               # 十个 .ya 标准库模块（text/list/map/math/io/test/args/json/regex/time，打包为 ya.stdlib 子包数据）
 ├── examples/             # 12 个示例程序（单词本、浏览器交互小费等）
-├── tests/                # unittest、黄金快照、ya test 断言与 test_v09.py 新特性回归
+├── tests/                # unittest、黄金快照、ya test 断言与 test_v09.py/test_v10.py 新特性回归
 ├── pyproject.toml        # 打包（含 ya.stdlib 包数据）与 ya 命令入口
 ├── CHANGELOG.md          # 更新日志
 ├── FUTURE.md             # 暂缓清单
@@ -418,6 +423,7 @@ url = "https://qianchengyuan.github.io/ya-lang/nursery/index.json"
 | 3.5 抽枝 | ✅ v0.4 | 交互与文档 | `ya repl` 增量执行、文档三件套静态网站（`tools/build_site.py`） | 打开终端用 `ya repl` 能逐行定义变量与函数并立即看到结果；一条命令生成可本地预览的文档网站 |
 | 4 成苗 | ✅ v0.5 | 能交付给别人 | 导出 JavaScript 后端、`ya new`、`ya build`、包管理雏形 | 在不安装芽编译器的情况下，能用浏览器打开一个由 `.ya` 编译来的小工具 |
 | 5 立枝 | v1.0 | 可依赖 | 语言规范冻结（1.0 之后不做破坏性改动）；✅ 最小语言服务器（v0.7 已落地）；✅ 简化版「芽圃」按版本拉取（v0.8 已落地静态索引版）；测试用例按独立用例持续扩充（目标 500 条）；正式冻结前先发布 `v1.0-rc` 观察一个月 | 至少 10 位非作者用户连续使用超过一个月，并提交过至少 3 个 issue 或改进建议 |
+| 主干（未发布） | 未发版 | 语言表达力补齐 | 函数值/lambda/闭包、`trait`/`impl` 与用户自定义泛型（含 `where`）、内建 `HashMap`/`HashSet`、`Option`/`Result` 常用方法、`stdlib.json`/`regex`/`time`/`args`；新增 `tests/test_v10.py` 8 项双后端回归 | 全量 86 项 unittest 通过、`ya fmt --check` 通过、新特性回归在 Python 解释器与 JS 后端输出逐字一致 |
 | 6 成树 | v2.0 | 真正长大 | Rust 重写或自举、字节码虚拟机或原生后端、并发与异步、外部接口 | 至少有一个真实项目用芽语言写成并持续维护 |
 
 **每个阶段的固定动作**：开始前写「本阶段只做这几件事」；结束时发一个能运行的小版本、更新一次更新日志、把新点子记进 `FUTURE.md`。
@@ -466,7 +472,7 @@ tests/
 | 原型重写半途而废 | v0 写完就满足于现状，或重写时卡住放弃 | 重写前冻结测试集；Rust 版只先做「跑通全部示例」的最小闭环，其余后补 |
 | 命名混淆 | 搜 "Ya" 被历史上的同名语言和 Aya 语言干扰 | 对外以「芽语言」中文名为主；仓库名用 `ya-lang`；文档标题统一写「芽语言（Ya）」 |
 | 动力枯竭 | 个人项目缺少反馈，热度三个月就过去 | 每个阶段都产出能拿给人看的东西；公开进度，找 3～5 位种子用户定期试用 |
-| 标准库无限膨胀 | 什么都想往标准库里塞 | 首批只做六个模块，之后每个新增都由真实使用需求驱动 |
+| 标准库无限膨胀 | 什么都想往标准库里塞 | 首批六个模块，主干按需求新增 json/regex/time/args 四个；之后每个新增仍由真实使用需求驱动 |
 | 性能被质疑 | 求值器速度慢 | 明确表态：v1.0 之前只承诺正确与好懂，不承诺快；v0.5 的 JS 后端借宿主引擎执行 |
 | 中文编码问题 | 中文标识符或报错在 Windows 终端里乱码 | 统一 UTF-8 写进规范；测试覆盖 Windows 环境 |
 | 与 AI 协作失控 | 生成的代码风格漂移，甚至悄悄改了语言语义 | 先冻结语言规范与测试集；每轮改动必须测试全绿；凡是改变语义的改动逐条人工确认 |
@@ -505,7 +511,7 @@ tests/
 
 1. **公开与反馈入口先行**：仓库公开到 GitHub，配置 issue 模板；找 3～5 位种子用户照 `docs/GETTING_STARTED.md` 独立走完 `ya new` → `ya run` → `ya build` → 浏览器打开，记录卡点与改进建议（v1.0 验收要求至少 10 位真实用户连续使用一个月并提交 3 条以上建议）。
 2. **先降试用门槛，再写重型工具**：✅ v0.6 已落地基于 Pyodide 的浏览器在线演练场原型（`site/playground.html` + GitHub Pages 自动发布），陌生人无需安装 Python 即可在网页里运行、检查、格式化与分享代码。后续继续打磨试用体验（如编辑器高亮、演练场与入门教程联动）。
-3. **按真实反馈补「可依赖」能力**：✅ v0.7 已基于现有 Python 前端落地最小语言服务器（`ya lsp`：实时诊断、悬停、补全、定义跳转）与零依赖 VS Code 客户端；✅ v0.8 已落地简化版静态芽圃（`index.json` + zip 按精确版本远程拉取、sha256 与防穿越安全校验、本地缓存离线复用、`ya fetch`/`ya pack` 命令与 GitHub Pages 官方示例芽圃）。后续继续拍板内建 `Map<K,V>` 是否进入 1.0 规范（冻结前定死，不留模糊地带）；测试集按独立用例逐步扩展，同时保持双后端逐字比对。
+3. **按真实反馈补「可依赖」能力**：✅ v0.7 已基于现有 Python 前端落地最小语言服务器（`ya lsp`：实时诊断、悬停、补全、定义跳转）与零依赖 VS Code 客户端；✅ v0.8 已落地简化版静态芽圃（`index.json` + zip 按精确版本远程拉取、sha256 与防穿越安全校验、本地缓存离线复用、`ya fetch`/`ya pack` 命令与 GitHub Pages 官方示例芽圃）；✅ 主干已补齐内建 `HashMap`/`HashSet`、`trait`/`impl` 与用户自定义泛型、函数值/闭包及 `json`/`regex`/`time`/`args` 标准库。后续在 1.0 冻结前继续打磨规范细节（如接口动态分发、调用处显式泛型实参不在本轮范围）；测试集按独立用例逐步扩展，同时保持双后端逐字比对。
 4. **冻结观察期**：功能齐备后发布 `v1.0-rc.1`，只修 bug 与文档歧义、不加特性，进入至少一个月的公开试用观察；达成第六节 v1.0 验收标准后再发布正式版。
 
 ---

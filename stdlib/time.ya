@@ -1,0 +1,14 @@
+# stdlib/time.ya —— 墙上时钟（秒 / 毫秒）与耗时
+# 说明：返回的是 Unix 纪元以来的时间，不受本地时区影响。
+
+pub fn now() -> Int {
+    time_now()
+}
+
+pub fn now_ms() -> Int {
+    time_now_ms()
+}
+
+pub fn elapsed_ms(start_ms: Int) -> Int {
+    time_now_ms() - start_ms
+}

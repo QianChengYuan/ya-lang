@@ -1,0 +1,19 @@
+# stdlib/regex.ya —— 正则匹配、查找、替换与切分
+# 说明：所有函数都返回 Result<T, String>；正则语法非法时得到 Err(原因)，不会中止程序。
+# 替换文本按字面量处理（不解析 $1 / \1 这类反向引用）。
+
+pub fn matches(pattern: String, text: String) -> Result<Bool, String> {
+    regex_matches(pattern, text)
+}
+
+pub fn find_all(pattern: String, text: String) -> Result<List<String>, String> {
+    regex_find_all(pattern, text)
+}
+
+pub fn replace(pattern: String, text: String, replacement: String) -> Result<String, String> {
+    regex_replace(pattern, text, replacement)
+}
+
+pub fn split(pattern: String, text: String) -> Result<List<String>, String> {
+    regex_split(pattern, text)
+}

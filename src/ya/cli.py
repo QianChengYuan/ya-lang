@@ -44,6 +44,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_run = sub.add_parser("run", help="编译并运行指定文件或当前项目")
     p_run.add_argument("file", nargs="?", help="要运行的 .ya 文件（省略时运行当前项目入口）")
+    p_run.add_argument("script_args", nargs=argparse.REMAINDER,
+                       help="传给程序的参数（程序内用 command_args() 读取；可用 -- 分隔）")
 
     p_check = sub.add_parser("check", help="只做类型检查，不运行")
     p_check.add_argument("file", nargs="?", help="要检查的 .ya 文件（省略时检查当前项目入口）")
@@ -157,7 +159,8 @@ def check_file(filename: str | None = None) -> int:
     return 0
 
 
-def run_file(filename: str | None = None) -> int:
+def run_file(filename: str | None = None,
+             script_args: list[str] | None = None) -> int:
     resolved = _resolve_entry(filename, "run")
     if resolved is None:
         return 1
@@ -165,8 +168,11 @@ def run_file(filename: str | None = None) -> int:
     path, source, module = _load_entry(filename, project=project)
     if module is None:
         return 1
+    extra = list(script_args or [])
+    if extra and extra[0] == "--":
+        extra = extra[1:]
     try:
-        evaluate(module.program, out=sys.stdout, inp=sys.stdin)
+        evaluate(module.program, out=sys.stdout, inp=sys.stdin, args=extra)
     except (CompileError, RuntimeFault) as err:
         _print_error(err, path.name, source)
         return 1
@@ -429,7 +435,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "run":
-        return run_file(args.file)
+        return run_file(args.file, args.script_args)
     if args.command == "fmt":
         return fmt_path(args.path, check_only=args.check)
     if args.command == "test":

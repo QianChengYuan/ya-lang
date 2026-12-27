@@ -22,6 +22,7 @@ KEYWORDS = frozenset(
     {
         "fn", "let", "var", "if", "else", "match", "for", "in", "while", "return",
         "break", "continue", "type", "use", "pub", "true", "false", "and", "or", "not",
+        "trait", "impl",
         "Some", "None", "Ok", "Err",
     }
 )

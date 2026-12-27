@@ -28,17 +28,19 @@ fn main() {
 - 空白：空格、制表符、换行，用于分隔词法单元；缩进不参与语法判定（不像 Python）。
 - 注释：`#` 到行尾。注释是给人看的，不影响程序含义。
 
-### 2.2 关键字（24 个）
+### 2.2 关键字（26 个）
 
 ```
 fn      let     var     if      else    match
 for     in      while   return  break   continue
 type    use     pub     true    false   and
-or      not     Some    None    Ok      Err
+or      not     trait   impl    Some    None
+Ok      Err
 ```
 
 - `main` 是约定的入口函数名，不是关键字。
 - 关键字不能作为标识符使用。
+- `where`、`self` 是仅在泛型约束/方法接收者位置识别的上下文关键字；`with` 也仅在记录更新语法位置识别。
 - 枚举的各分支在源码中用竖线 `|` 分隔。
 
 ### 2.3 标识符
@@ -77,16 +79,19 @@ or      not     Some    None    Ok      Err
 | 类型 | 写法示例 | 说明 |
 | ---- | -------- | ---- |
 | 列表 | `List<Int>` | 有序、可增长、元素类型一致 |
-| 映射 | `Map<String, Int>`（规划写法） | 键值对集合；内建泛型尚未实现，当前使用 `stdlib/map.ya` 的 `StrIntMap`（String 键 → Int 值，原名 `IntMap` 因易误解为 Int 键而更名） |
-| 记录 | `type Person = { name: String, age: Int }` | 有名字段 |
+| 映射 | `HashMap<String, Int>` | 内建泛型键值对集合；键限 `Int`/`Float`/`Bool`/`String`。`HashMap()` 由期望类型补全类型参数，方法：`len`、`is_empty`、`get`、`contains_key`、`insert`、`remove`、`keys`、`values`、`clear`；`insert`/`remove` 返回旧值的 `Option<V>`。旧 `stdlib/map.ya` 的 `StrIntMap`（String 键 → Int 值）仍保留为不可变轻量映射 |
+| 集合 | `HashSet<Int>` | 内建泛型哈希集合；元素限 `Int`/`Float`/`Bool`/`String`。`HashSet()` 由期望类型补全类型参数，方法：`len`、`is_empty`、`contains`、`insert`、`remove`、`clear`；`insert`/`remove` 返回 `Bool` |
+| 记录 | `type Person = { name: String, age: Int }` | 有名字段；支持泛型记录 `type Box<T> = { value: T }` |
 | 枚举 | `type Shape = \| Circle(radius: Float) \| Rect(width: Float, height: Float)` | 和类型，配合 `match` 使用 |
 | 可选 | `Option<T>` | `Some(v)` 或 `None`，取代空值 |
 | 结果 | `Result<T, E>` | `Ok(v)` 或 `Err(e)`，取代异常 |
 
 ### 3.3 函数类型
 
-- 写法：`fn(Int, Int) -> Int`；设计上函数是一等公民，可作参数与返回值（**尚未实现**：当前函数不能当值使用，见 E0301；计划 v1.0 之后）。
-- 函数参数与返回值**必须**写出类型；局部变量类型自动推导。
+- 写法：`fn(Int, Int) -> Int`；函数是一等公民，可作参数、返回值与变量/字段标注。
+- 函数值来源：具名函数（`let f = add`）、lambda 表达式（`fn(x: Int) -> Int { x * 2 }`）、嵌套局部函数，以及带字段的枚举构造器（`let mk = Circle`，可当函数调用）。保存函数值的变量可直接加 `(...)` 调用；对非函数值调用（如 `x(2)`）编译期报错。
+- 闭包：lambda 与嵌套函数可使用其定义处的外层变量，支持返回捕获环境的函数（如 `make_adder(10)` 返回的函数）；闭包与具名函数在解释器、JS 后端行为一致。
+- 函数/lambda 的参数与返回值**必须**写出类型；局部变量类型自动推导。
 
 ### 3.4 类型规则
 
@@ -94,7 +99,7 @@ or      not     Some    None    Ok      Err
 2. **条件必须是 `Bool`**：`if`、`while` 的条件位置放整数或文本直接报错（E03xx）。
 3. **默认不可变**：`let` 绑定不可重新赋值，`var` 才允许。
 4. **穷尽性检查**：对枚举做 `match` 必须覆盖所有分支；对 `Bool` 需覆盖 `true`/`false`；对 `Int`/`Float`/`String` 列出部分字面量后必须用 `_` 兜底（否则 E0501）。允许**最多一个** `_` 通配分支且必须放在最后（Q4 已定）。重复分支报 E0502，不支持的类型（如 List）报 E0503，模式与匹配类型不符报 E0312。
-5. **泛型**：内建 `List<T>`、`Option<T>`、`Result<T, E>` 已实现，可嵌套（如 `List<Option<Int>>`）；用户自定义泛型函数与带约束的泛型留待 v1.0 之后。
+5. **泛型与接口**：内建泛型 `List<T>`、`Option<T>`、`Result<T, E>`、`HashMap<K, V>`、`HashSet<T>` 已实现且可嵌套（如 `List<Option<Int>>`、`HashMap<String, List<Int>>`）；支持用户自定义泛型类型/记录、泛型函数、泛型 `impl<T> ...` 与 `where T: 接口名` 约束；`trait` 声明接口方法签名，`impl Trait for Type` 实现接口、`impl Type` 定义固有方法。调用处由实参与期望类型自动推断泛型实参，缺少接口实现、缺少 `where` 约束或无法推断时报中文诊断（E0301 / E0309 等）；`HashMap`/`HashSet` 的不可哈希键类型（如 `List<Int>`、记录）在检查期报错。接口目前用于实现一致性检查、约束解析与静态方法调用，不作为独立的值类型（无 trait 对象/动态分发）。
 6. **没有空值**：不存在 `null` / `nil`；所有可能缺失的值都必须用 `Option<T>` 表示。`None`、`Ok(v)`、`Err(e)` 与空列表 `[]` 缺少类型参数时，必须由期望类型（标注、参数、返回类型、match 上下文）补全，补不出报 E0309。
 7. **浅不可变绑定**：`let` 只保证名字不能重新指向另一个值，不深度冻结对象——`let` 绑定的列表内容仍可 `push`、`set`、`remove_at`；把同一个列表传给函数后，函数里的 `.push` 也会改到调用方看到的列表。`String` 与记录字段值本身不可原地改写；`record with { ... }` 会返回一条新记录而不修改原记录。需要函数不改动外部列表时，先复制新列表再处理（`stdlib.map.StrIntMap` 的 insert/remove 即采用返回新映射的语义）。
 
@@ -171,6 +176,34 @@ fn internal() -> Int { 2 }     # 模块私有
 - 项目依赖（v0.5 起）：`ya.toml` 的 `[dependencies]` 支持 `{ path = "../包目录" }` 与本地芽圃目录（`YA_NURSERY`，默认 `~/.ya/nursery/`）的精确版本；依赖包 `tools` 的源码在 `<依赖根>/src/`，`use tools` 加载 `src/tools.ya`，`use tools.extra` 加载 `src/extra.ya`。依赖名必须与对方包 `name` 一致，声明了 `version` 时精确匹配。`use stdlib.*` 在随编译器分发的标准库目录（包数据 `ya.stdlib`）中查找；其余模块的查找顺序为：当前文件所在目录 → 当前工作目录 → 编译器项目根目录（兼容源码运行）→ 入口目录 → 项目入口目录 → 依赖包。
 - 静态芽圃远程依赖（v0.8 起）：配置 `[registry] url = "..."`（或依赖内联 `{ version = "0.1.0", registry = "..." }`、环境变量 `YA_REGISTRY`）指向静态 `index.json` 后，本地目录找不到的版本会从索引下载 zip 并校验 sha256 后存入本地缓存（`YA_CACHE`，默认 `~/.ya/cache`，按索引来源隔离，支持离线复用）。未配置索引时不联网。`ya fetch [--offline]` 预拉取依赖，`ya pack [--index 目录]` 打包并更新索引；版本号仅精确匹配，不支持语义化版本范围。
 
+### 4.6 接口、实现与泛型声明
+
+```ya
+trait Show { fn show(self) -> String }
+
+type Person = { name: String, age: Int }
+impl Show for Person {
+    fn show(self) -> String { "{self.name}:{self.age}" }
+}
+impl Person {
+    fn greet(self, prefix: String) -> String { prefix + self.name }
+}
+
+type Box<T> = { value: T }
+impl<T> Box<T> {
+    fn get(self) -> T { self.value }
+}
+
+fn wrap<T>(v: T) -> Box<T> { Box(value: v) }
+fn describe<T>(v: T) -> String where T: Show { v.show() }
+```
+
+- `trait` 体里只写方法签名（每个方法第一个参数为 `self`）；`impl Trait for Type` 必须为该接口声明的每个方法提供实现，且参数/返回类型与接口签名一致，否则检查期报错。
+- 固有 `impl Type { ... }` 为类型添加方法；方法体与函数一样可用 `self` 访问接收者。接口方法与固有方法均用 `值.方法(参数...)` 调用。
+- 泛型类型参数写在 `type`/`impl`/`fn` 名之后（`type Box<T>`、`impl<T> Box<T>`、`fn wrap<T>`），泛型记录构造时推断或按字段期望类型检查；函数返回值、参数与 `where` 约束中的类型参数在调用处用实参类型替换。
+- 约束写法 `where T: Show` 表示只能用实现了 `Show` 的类型调用该泛型函数；不满足约束（如实参类型未 `impl Show`，或泛型函数体内对未约束的类型参数调用接口方法）时检查期报错（E0301）。
+- 目前不支持在调用处显式写泛型实参（如 `wrap<Int>`），也不支持接口作为值类型；这些留待后续版本评估。
+
 ## 5. 表达式与运算符
 
 | 类别 | 符号 | 说明 |
@@ -225,8 +258,9 @@ fn internal() -> Int { 2 }     # 模块私有
 - v0.7 新增：`ya lsp` 语言服务器与 VS Code 扩展（实时诊断、悬停、补全、定义跳转）。
 - v0.8 新增：`ya.toml` 静态芽圃远程拉取与 sha256/离线缓存校验、`ya fetch`、`ya pack`、官方 Pages 示例芽圃。
 - **当前主干未发布新增**：标准库作为 `ya.stdlib` 包数据随 wheel 分发（非编辑安装后可直接 `use stdlib.*`）；字面量 `match`、`break`/`continue`、`not` 低于比较、`?` 后缀提前返回；记录 `with` 更新、列表 `.set/.remove_at/.contains`；`stdlib.map` 的 `IntMap` 更名为 `StrIntMap`；多错误恢复与上下文报错、解释器/JS 运行时渲染一致；LSP 模块补全、签名帮助与快速修复；token 级 `ya fmt`；支持独立 `test_` 函数的 `ya test`；演练场 Pyodide 镜像与离线包部署。
+- **当前主干三层能力补齐**：① 函数值/lambda/闭包与带字段枚举构造器作值；② `trait` 接口 + `impl Trait for Type`/固有 `impl`/泛型 `impl<T>` + 用户自定义泛型类型/函数与 `where` 约束；③ 内建通用 `HashMap<K,V>`/`HashSet<T>`（允许的键/元素类型限 `Int`/`Float`/`Bool`/`String`，解释器与 JS 后端 HashMap 采用哈希键、HashSet 采用哈希值）、`Option` 的 `is_some/is_none/unwrap_or/ok_or`、`Result` 的 `is_ok/is_err/unwrap_or/ok/err/map_err`、列表 `.try_get`、字符串 `.try_to_int/.try_to_float/.try_at`、内建 `from_code_point`；标准库新增 `stdlib.json`（`Json` 类型体系 + `parse/stringify` 等，错误用 `Result`）、`stdlib.regex`（非法正则返回 `Err`）、`stdlib.time`、`stdlib.args`（命令行参数，`ya run -- 参数...` 透传）与 `command_args`；修复递归函数内层 `var` 声明覆盖外层同名局部变量的作用域问题（`_Env.declare`）。新增 `tests/test_v10.py` 8 项回归；全量 86 项 unittest 通过。
 
-**未实现（计划后续版本）**：内建泛型 `Map<K,V>`（当前用 `stdlib.map` 提供映射）、用户自定义泛型函数与约束、一等函数与闭包、REPL 历史与补全、芽圃语义化版本范围与 Web 上传/搜索平台（其余已实现：静态芽圃远程拉取、在线演练场、语言服务器、字面量 `match`、`break`/`continue`、后缀 `?`）。
+**未实现（计划后续版本）**：接口动态分发（trait 对象）与调用处显式泛型实参、通用高阶集合算法 `map/filter/sort` 的标准库补充、REPL 历史与补全、芽圃语义化版本范围与 Web 上传/搜索平台（其余已实现：静态芽圃远程拉取、在线演练场、语言服务器、字面量 `match`、`break`/`continue`、后缀 `?`、函数值/闭包、trait/impl/用户自定义泛型、HashMap/HashSet、json/regex/time/args 标准库）。
 
 **测试文件约定**：`ya test` 发现名为 `*_test.ya` 的文件后——① 文件含 `fn main()` 时，按旧模式整文件运行一次 `main`（文件中其他以 `test_` 开头的辅助函数不会被单独拆开）；② 文件不含 `main` 时，按源码顺序发现并逐个运行无参数、省略返回类型的 `fn test_名字()`，每个用例使用新的解释器实例隔离执行，失败不阻断后续用例，最后打印 `测试通过：通过数 / 总数` 并列出未通过用例。默认在 `ya.toml` 所属项目根目录的 `tests/ya/` 下查找（无项目则查当前目录下 `tests/ya`），也可显式传入目录或单个文件路径。`ya fmt` 支持省略路径（默认当前目录）与 `--check` 差异输出。
 

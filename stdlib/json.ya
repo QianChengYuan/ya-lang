@@ -1,0 +1,669 @@
+# stdlib/json.ya —— 纯芽语言实现的 JSON 解析与序列化
+# 用法：
+#   use stdlib.json
+#   match json.parse("{\"name\":\"小芽\"}") { ... }   # 实际写法见下
+# 说明：
+#   - parse(text) 返回 Result<Json, String>；语法错误时得到 Err(中文原因)。
+#   - stringify(value) 返回 Result<String, String>；遇到非有限小数（Inf/NaN）时报错。
+#   - 对象保留字段的原始顺序（重复键全部保留）；整数超出 Int 范围时报错。
+#   - 文本转义支持 JSON 标准转义与 Unicode 代理对。
+
+pub type Json =
+| JsonNull
+    | JsonBool(value: Bool)
+    | JsonInt(value: Int)
+    | JsonFloat(value: Float)
+    | JsonString(value: String)
+    | JsonArray(items: List<Json>)
+    | JsonObject(fields: List<JsonField>)
+
+pub type JsonField = { key: String, value: Json }
+
+type Parser = { text: String, pos: List<Int> }
+
+fn chr(code: Int) -> String {
+    from_code_point(code).unwrap_or("")
+}
+
+fn is_digit(c: String) -> Bool {
+    c >= "0" and c <= "9"
+}
+
+fn is_space(c: String) -> Bool {
+    c == " " or c == chr(9) or c == chr(10) or c == chr(13)
+}
+
+fn peek(p: Parser) -> String {
+    let i = p.pos.get(0)
+    if i >= p.text.len() {
+        return ""
+    }
+    p.text.at(i)
+}
+
+fn skip_ws(p: Parser) {
+    while is_space(peek(p)) {
+        p.pos.set(0, p.pos.get(0) + 1)
+    }
+}
+
+fn hex_digit(c: String) -> Option<Int> {
+    if c >= "0" and c <= "9" {
+        return c.try_to_int()
+    }
+    if c == "a" or c == "A" {
+        return Some(10)
+    }
+    if c == "b" or c == "B" {
+        return Some(11)
+    }
+    if c == "c" or c == "C" {
+        return Some(12)
+    }
+    if c == "d" or c == "D" {
+        return Some(13)
+    }
+    if c == "e" or c == "E" {
+        return Some(14)
+    }
+    if c == "f" or c == "F" {
+        return Some(15)
+    }
+    None
+}
+
+fn parse_hex4(p: Parser) -> Result<Int, String> {
+    let start = p.pos.get(0)
+    if start + 4 > p.text.len() {
+        return Err("Unicode 转义需要 4 位十六进制数")
+    }
+    var value = 0
+    var i = 0
+    while i < 4 {
+        let c = p.text.at(start + i)
+        match hex_digit(c) {
+            Some(d) => {
+                value = value * 16 + d
+            }
+            None => {
+                return Err("Unicode 转义需要 4 位十六进制数")
+            }
+        }
+        i = i + 1
+    }
+    p.pos.set(0, start + 4)
+    Ok(value)
+}
+
+fn parse_string_body(p: Parser) -> Result<String, String> {
+    # 进入时 p.pos 指向开头的双引号
+    p.pos.set(0, p.pos.get(0) + 1)
+    var out = ""
+    while true {
+        let i = p.pos.get(0)
+        if i >= p.text.len() {
+            return Err("文本没有结束的双引号")
+        }
+        let c = p.text.at(i)
+        p.pos.set(0, i + 1)
+        if c == chr(34) {
+            return Ok(out)
+        }
+        if c != chr(92) {
+            if c < " " {
+                return Err("文本里不能直接出现换行、制表符等控制字符")
+            }
+            out = out + c
+            continue
+        }
+        let j = p.pos.get(0)
+        if j >= p.text.len() {
+            return Err("转义符号后面缺少字符")
+        }
+        let e = p.text.at(j)
+        p.pos.set(0, j + 1)
+        if e == chr(34) {
+            out = out + chr(34)
+        } else if e == chr(92) {
+            out = out + chr(92)
+        } else if e == "/" {
+            out = out + "/"
+        } else if e == "b" {
+            out = out + chr(8)
+        } else if e == "f" {
+            out = out + chr(12)
+        } else if e == "n" {
+            out = out + chr(10)
+        } else if e == "r" {
+            out = out + chr(13)
+        } else if e == "t" {
+            out = out + chr(9)
+        } else if e == "u" {
+            var code = 0
+            match parse_hex4(p) {
+                Ok(v) => {
+                    code = v
+                }
+                Err(msg) => {
+                    return Err(msg)
+                }
+            }
+            if code >= 55296 and code <= 56319 {
+                let k = p.pos.get(0)
+                if k + 2 > p.text.len() or p.text.at(k) != chr(92) or p.text.at(k + 1) != "u" {
+                    return Err("高代理项后面必须跟一个低代理项")
+                }
+                p.pos.set(0, k + 2)
+                var low = 0
+                match parse_hex4(p) {
+                    Ok(v) => {
+                        low = v
+                    }
+                    Err(msg) => {
+                        return Err(msg)
+                    }
+                }
+                if low < 56320 or low > 57343 {
+                    return Err("代理对里的低代理项无效")
+                }
+                code = 65536 + (code - 55296) * 1024 + (low - 56320)
+            } else if code >= 56320 and code <= 57343 {
+                return Err("文本里出现了孤立的低代理项")
+            }
+            out = out + chr(code)
+        } else {
+            return Err("不认识的转义写法")
+        }
+    }
+    Err("文本没有结束的双引号")
+}
+
+fn parse_number(p: Parser) -> Result<Json, String> {
+    let content = p.text
+    let start = p.pos.get(0)
+    var i = start
+    if i < content.len() and content.at(i) == "-" {
+        i = i + 1
+    }
+    if i >= content.len() {
+        return Err("数字不完整")
+    }
+    let first = content.at(i)
+    if first == "0" {
+        i = i + 1
+    } else if first >= "1" and first <= "9" {
+        i = i + 1
+        while i < content.len() and is_digit(content.at(i)) {
+            i = i + 1
+        }
+    } else {
+        return Err("不是合法的 JSON 数字")
+    }
+    var is_float = false
+    if i < content.len() and content.at(i) == "." {
+        i = i + 1
+        let frac_start = i
+        while i < content.len() and is_digit(content.at(i)) {
+            i = i + 1
+        }
+        if i == frac_start {
+            return Err("小数点后面需要数字")
+        }
+        is_float = true
+    }
+    if i < content.len() and (content.at(i) == "e" or content.at(i) == "E") {
+        i = i + 1
+        if i < content.len() and (content.at(i) == "+" or content.at(i) == "-") {
+            i = i + 1
+        }
+        let exp_start = i
+        while i < content.len() and is_digit(content.at(i)) {
+            i = i + 1
+        }
+        if i == exp_start {
+            return Err("指数部分需要数字")
+        }
+        is_float = true
+    }
+    let raw = content.slice(start, i)
+    p.pos.set(0, i)
+    if is_float {
+        match raw.try_to_float() {
+            Some(v) => {
+                return Ok(JsonFloat(v))
+            }
+            None => {
+                return Err("数字格式不对")
+            }
+        }
+    } else {
+        match raw.try_to_int() {
+            Some(v) => {
+                return Ok(JsonInt(v))
+            }
+            None => {
+                return Err("整数超出了 Int 范围")
+            }
+        }
+    }
+    Err("数字格式不对")
+}
+
+fn consume_word(p: Parser, word: String) -> Bool {
+    let i = p.pos.get(0)
+    if i + word.len() > p.text.len() {
+        return false
+    }
+    if p.text.slice(i, i + word.len()) != word {
+        return false
+    }
+    p.pos.set(0, i + word.len())
+    true
+}
+
+fn parse_array(p: Parser) -> Result<Json, String> {
+    # 进入时 p.pos 指向 [
+    p.pos.set(0, p.pos.get(0) + 1)
+    var items: List<Json> = []
+    skip_ws(p)
+    if peek(p) == "]" {
+        p.pos.set(0, p.pos.get(0) + 1)
+        return Ok(JsonArray(items))
+    }
+    while true {
+        match parse_value(p) {
+            Ok(v) => {
+                items.push(v)
+            }
+            Err(msg) => {
+                return Err(msg)
+            }
+        }
+        skip_ws(p)
+        let c = peek(p)
+        if c == "," {
+            p.pos.set(0, p.pos.get(0) + 1)
+            continue
+        }
+        if c == "]" {
+            p.pos.set(0, p.pos.get(0) + 1)
+            return Ok(JsonArray(items))
+        }
+        return Err("数组里缺少逗号，或者缺少右方括号")
+    }
+    Err("数组没有结束")
+}
+
+fn parse_object(p: Parser) -> Result<Json, String> {
+    # 进入时 p.pos 指向 {
+    p.pos.set(0, p.pos.get(0) + 1)
+    var fields: List<JsonField> = []
+    skip_ws(p)
+    if peek(p) == "\}" {
+        p.pos.set(0, p.pos.get(0) + 1)
+        return Ok(JsonObject(fields))
+    }
+    while true {
+        skip_ws(p)
+        if peek(p) != chr(34) {
+            return Err("对象的键必须是双引号括起来的文本")
+        }
+        var key = ""
+        match parse_string_body(p) {
+            Ok(s) => {
+                key = s
+            }
+            Err(msg) => {
+                return Err(msg)
+            }
+        }
+        skip_ws(p)
+        if peek(p) != ":" {
+            return Err("对象的键后面需要冒号")
+        }
+        p.pos.set(0, p.pos.get(0) + 1)
+        var value = JsonNull
+        match parse_value(p) {
+            Ok(v) => {
+                value = v
+            }
+            Err(msg) => {
+                return Err(msg)
+            }
+        }
+        fields.push(JsonField(key: key, value: value))
+        skip_ws(p)
+        let c = peek(p)
+        if c == "," {
+            p.pos.set(0, p.pos.get(0) + 1)
+            continue
+        }
+        if c == "\}" {
+            p.pos.set(0, p.pos.get(0) + 1)
+            return Ok(JsonObject(fields))
+        }
+        return Err("对象字段缺少逗号，或者缺少右花括号")
+    }
+    Err("对象没有结束")
+}
+
+fn parse_value(p: Parser) -> Result<Json, String> {
+    skip_ws(p)
+    let c = peek(p)
+    if c == "" {
+        return Err("输入意外结束")
+    }
+    if c == "\{" {
+        return parse_object(p)
+    }
+    if c == "[" {
+        return parse_array(p)
+    }
+    if c == chr(34) {
+        match parse_string_body(p) {
+            Ok(s) => {
+                return Ok(JsonString(s))
+            }
+            Err(msg) => {
+                return Err(msg)
+            }
+        }
+    }
+    if c == "t" {
+        if consume_word(p, "true") {
+            return Ok(JsonBool(true))
+        }
+        return Err("不是合法的 JSON 值")
+    }
+    if c == "f" {
+        if consume_word(p, "false") {
+            return Ok(JsonBool(false))
+        }
+        return Err("不是合法的 JSON 值")
+    }
+    if c == "n" {
+        if consume_word(p, "null") {
+            return Ok(JsonNull)
+        }
+        return Err("不是合法的 JSON 值")
+    }
+    if c == "-" or is_digit(c) {
+        return parse_number(p)
+    }
+    Err("不是合法的 JSON 值")
+}
+
+# -------------------- 公开 API：解析 --------------------
+
+pub fn parse(text: String) -> Result<Json, String> {
+    let p = Parser(text: text, pos: [0])
+    match parse_value(p) {
+        Ok(v) => {
+            skip_ws(p)
+            if p.pos.get(0) != text.len() {
+                return Err("JSON 末尾还有多余内容")
+            }
+            Ok(v)
+        }
+        Err(msg) => {
+            Err(msg)
+        }
+    }
+}
+
+# -------------------- 公开 API：序列化 --------------------
+
+fn quote(s: String) -> String {
+    var out = chr(34)
+    var i = 0
+    while i < s.len() {
+        let c = s.at(i)
+        if c == chr(34) {
+            out = out + chr(92) + chr(34)
+        } else if c == chr(92) {
+            out = out + chr(92) + chr(92)
+        } else if c == chr(10) {
+            out = out + chr(92) + "n"
+        } else if c == chr(13) {
+            out = out + chr(92) + "r"
+        } else if c == chr(9) {
+            out = out + chr(92) + "t"
+        } else if c == chr(8) {
+            out = out + chr(92) + "b"
+        } else if c == chr(12) {
+            out = out + chr(92) + "f"
+        } else if c < " " {
+            out = out + chr(92) + "u00" + control_hex(c)
+        } else {
+            out = out + c
+        }
+        i = i + 1
+    }
+    out + chr(34)
+}
+
+fn control_hex(c: String) -> String {
+    let digits = "0123456789abcdef"
+    var code = 0
+    var i = 0
+    while i < 32 {
+        if c == chr(i) {
+            code = i
+        }
+        i = i + 1
+    }
+    var out = ""
+    out = out + digits.at(code / 16)
+    out = out + digits.at(code % 16)
+    out
+}
+
+fn render(value: Json) -> Result<String, String> {
+    match value {
+        JsonNull => {
+            Ok("null")
+        }
+        JsonBool(b) => {
+            if b {
+                Ok("true")
+            } else {
+                Ok("false")
+            }
+        }
+        JsonInt(n) => {
+            Ok(n.to_string())
+        }
+        JsonFloat(f) => {
+            let rendered = f.to_string()
+            if rendered == "inf" or rendered == "-inf" or rendered == "nan" or rendered == "Infinity" or rendered == "-Infinity" or rendered == "NaN" {
+                Err("JSON 不支持无穷大或 NaN")
+            } else {
+                Ok(rendered)
+            }
+        }
+        JsonString(s) => {
+            Ok(quote(s))
+        }
+        JsonArray(items) => {
+            var out = "["
+            var i = 0
+            while i < items.len() {
+                if i > 0 {
+                    out = out + ","
+                }
+                match render(items.get(i)) {
+                    Ok(s) => {
+                        out = out + s
+                    }
+                    Err(msg) => {
+                        return Err(msg)
+                    }
+                }
+                i = i + 1
+            }
+            Ok(out + "]")
+        }
+        JsonObject(fields) => {
+            var out = "\{"
+            var i = 0
+            while i < fields.len() {
+                if i > 0 {
+                    out = out + ","
+                }
+                let item = fields.get(i)
+                match render(item.value) {
+                    Ok(s) => {
+                        out = out + quote(item.key) + ":" + s
+                    }
+                    Err(msg) => {
+                        return Err(msg)
+                    }
+                }
+                i = i + 1
+            }
+            Ok(out + "\}")
+        }
+    }
+}
+
+pub fn stringify(value: Json) -> Result<String, String> {
+    render(value)
+}
+
+# -------------------- 公开 API：构造与取值 --------------------
+
+pub fn null() -> Json {
+    JsonNull
+}
+
+pub fn bool(b: Bool) -> Json {
+    JsonBool(b)
+}
+
+pub fn int(n: Int) -> Json {
+    JsonInt(n)
+}
+
+pub fn float(f: Float) -> Json {
+    JsonFloat(f)
+}
+
+pub fn string(s: String) -> Json {
+    JsonString(s)
+}
+
+pub fn array(items: List<Json>) -> Json {
+    JsonArray(items)
+}
+
+pub fn entry(key: String, value: Json) -> JsonField {
+    JsonField(key: key, value: value)
+}
+
+pub fn object(fields: List<JsonField>) -> Json {
+    JsonObject(fields)
+}
+
+pub fn get(obj: Json, key: String) -> Option<Json> {
+    match obj {
+        JsonObject(fields) => {
+            for item in fields {
+                if item.key == key {
+                    return Some(item.value)
+                }
+            }
+            None
+        }
+        _ => {
+            None
+        }
+    }
+}
+
+pub fn at(value: Json, index: Int) -> Option<Json> {
+    match value {
+        JsonArray(items) => {
+            items.try_get(index)
+        }
+        _ => {
+            None
+        }
+    }
+}
+
+pub fn as_string(value: Json) -> Option<String> {
+    match value {
+        JsonString(s) => {
+            Some(s)
+        }
+        _ => {
+            None
+        }
+    }
+}
+
+pub fn as_int(value: Json) -> Option<Int> {
+    match value {
+        JsonInt(n) => {
+            Some(n)
+        }
+        _ => {
+            None
+        }
+    }
+}
+
+pub fn as_float(value: Json) -> Option<Float> {
+    match value {
+        JsonFloat(f) => {
+            Some(f)
+        }
+        _ => {
+            None
+        }
+    }
+}
+
+pub fn as_bool(value: Json) -> Option<Bool> {
+    match value {
+        JsonBool(b) => {
+            Some(b)
+        }
+        _ => {
+            None
+        }
+    }
+}
+
+pub fn as_array(value: Json) -> Option<List<Json>> {
+    match value {
+        JsonArray(items) => {
+            Some(items)
+        }
+        _ => {
+            None
+        }
+    }
+}
+
+pub fn as_object(value: Json) -> Option<List<JsonField>> {
+    match value {
+        JsonObject(fields) => {
+            Some(fields)
+        }
+        _ => {
+            None
+        }
+    }
+}
+
+pub fn is_null(value: Json) -> Bool {
+    match value {
+        JsonNull => {
+            true
+        }
+        _ => {
+            false
+        }
+    }
+}

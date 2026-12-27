@@ -112,8 +112,9 @@ class ReplSession:
             "functions": dict(self.functions),
             "imports": dict(self.imports),
             "interp_globals": dict(self.interpreter.globals),
-            "interp_env": dict(self.interpreter.env),
+            "interp_env": [dict(frame) for frame in self.interpreter.env.frames],
             "interp_functions": dict(self.interpreter.functions),
+            "interp_methods": dict(self.interpreter.methods),
         }
 
     def _restore(self, snap: dict[str, dict[Any, Any]]) -> None:
@@ -132,11 +133,14 @@ class ReplSession:
         self.checker.in_function = False
         self.interpreter.globals.clear()
         self.interpreter.globals.update(snap["interp_globals"])
-        if self.interpreter.env is not self.interpreter.globals:
-            self.interpreter.env.clear()
-            self.interpreter.env.update(snap["interp_env"])
+        frames = self.interpreter.env.frames
+        frames[0].clear()
+        frames[0].update(snap["interp_env"][0] if snap["interp_env"] else {})
+        del frames[1:]
         self.interpreter.functions.clear()
         self.interpreter.functions.update(snap["interp_functions"])
+        self.interpreter.methods.clear()
+        self.interpreter.methods.update(snap.get("interp_methods", {}))
 
     def _show(self, err: CompileError | RuntimeFault, module: Module | None,
               source: str) -> None:

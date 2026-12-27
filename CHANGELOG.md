@@ -4,6 +4,13 @@
 
 ## 未发布（按新用户体验建议顺序修复）
 
+- 语言表达力补齐（解释器、JS 后端、类型检查与 LSP 同步，新增 `tests/test_v10.py` 双后端回归）：
+  - **接口与用户自定义泛型**：`trait` 接口声明（方法签名）、`impl Trait for Type` 接口实现与固有 `impl Type` 方法；泛型类型参数 `type Box<T> = { value: T }`、泛型 `impl<T> Box<T>`、泛型函数 `fn wrap<T>(v: T) -> Box<T>` 与 `where T: Show` 约束；调用处自动推断泛型实参；类型未实现接口、缺少 `where` 约束或实参无法推断时给出中文诊断（E0301 / E0309 等）。
+  - **函数一等公民与闭包**：函数类型 `fn(Int) -> Int` 可作参数、返回值与变量标注；具名函数可作值（`let f = add`、`let g = make_adder(10)`）；支持 lambda 表达式 `fn(x: Int) -> Int { x * 2 }`、嵌套局部函数与闭包捕获外层变量；带字段枚举构造器也可当函数值（`let mk = Circle`）；非函数值调用（如 `x(2)`）编译期报错。
+  - **内建通用集合**：`HashMap<K,V>`（`HashMap()`、`len/is_empty/get/contains_key/insert/remove/keys/values/clear`，`insert/remove` 返回旧值的 `Option<V>`）与 `HashSet<T>`（`len/is_empty/contains/insert/remove/clear`，`insert/remove` 返回 `Bool`）；键/元素类型限 `Int`/`Float`/`Bool`/`String`，不可哈希类型编译期报 E0302；解释器与 JS 生成代码行为一致。
+  - **Option / Result 常用方法**：`Option` 增加 `is_some/is_none/unwrap_or/ok_or`，`Result` 增加 `is_ok/is_err/unwrap_or/ok/err/map_err`（`unwrap_or` 的默认值表达式与 `map_err` 转换函数遵循惰性/仅转换 Err 语义，双后端一致）；列表新增 `.try_get(i) -> Option<T>`，字符串新增 `.try_to_int() -> Option<Int>`、`.try_to_float() -> Option<Float>`、`.try_at(i) -> Option<String>`，并新增内建 `from_code_point(n) -> Option<String>`。
+- 标准库与错误处理补齐：新增 `stdlib/json.ya`（`Json` 类型体系 `JsonNull/JsonBool/JsonInt/JsonFloat/JsonString/JsonArray/JsonObject`、`parse/stringify` 返回 `Result<_, String>`，以及 `null/bool/int/float/string/array/entry/object/get/at/as_*/is_null`）、`stdlib/regex.ya`（`matches/find_all/replace/split`，非法正则返回 `Err(原因)` 不中止程序）、`stdlib/time.ya`（`now/now_ms/elapsed_ms`）、`stdlib/args.ya`（`all/len/get/has_flag/value`）；`ya run 文件.ya -- 参数...` 在解释器与 Node 产物中透传参数供 `args`/`command_args()` 读取；`evaluate(..., args=[...])` 支持参数。
+- 解释器作用域修复：递归函数的局部变量声明改为固定绑定到当前最内层帧（`_Env.declare`），修复递归调用时内层同 Sym 局部变量覆盖外层变量导致 `json.parse` 嵌套对象字段列表成环、打印无限递归的问题；新增 `tests/test_v10.py` 覆盖上述三层能力与嵌套 JSON/正则/时间/参数，旧 `tests/test_v06.py` 的 `stdlibFiles` 断言同步为 10；全量 unittest 86 项通过、`ya fmt --check` 通过。
 - 安装与文档：标准库作为 `ya.stdlib` 包数据打进普通 wheel，非编辑安装后跨目录 `use stdlib.*` 可用（含 wheel 隔离安装测试）；README 首屏改为演练场/正式安装优先；教程统一使用 `ya` 命令并同步 `0.8.0`；规范、错误码手册、开发方案版本口径同步，新增 `tools/check_docs.py` 与 CI 检查。
 - 报错与 LSP 快速修复：类型运算错误标出左右操作数并按 String/数字或 Int/Float 给出对应转换提示；支持语句级错误恢复，一次报告同文件多处独立名称/类型错误并避免坏语句级联崩溃；报错展示前后一行上下文，JS 运行时渲染同步对齐；名称解析失败与类型检查错误合并去重后一次抛出；LSP 增加 `textDocument/codeAction`（不可变赋值 `let` 改 `var`、缺失 `}` 补齐）并去掉同文档重复的清空诊断闪烁。
 - LSP 探索体验：`text.` 补全导入模块的公开函数与类型（利用最近成功编译快照与点号占位分析处理未保存的未完成代码）；未知接收者不再错误回退 String 方法；新增 `textDocument/signatureHelp` 参数签名提示，补全前缀按 UTF-16 偏移正确换算，签名中的泛型类型展示空格。

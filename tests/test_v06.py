@@ -183,7 +183,7 @@ class PlaygroundSiteTest(unittest.TestCase):
             payload = _extract_payload(page)
             self.assertIn("src/ya/playground.py", payload["pyFiles"])
             self.assertIn("src/ya/check.py", payload["pyFiles"])
-            self.assertEqual(len(payload["stdlibFiles"]), 6)
+            self.assertEqual(len(payload["stdlibFiles"]), 10)
             self.assertGreaterEqual(len(payload["examples"]), 6)
             self.assertIn("pyodide@", payload["pyodideScript"])
             self.assertIn("window.prompt", page)

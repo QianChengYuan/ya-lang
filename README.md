@@ -8,7 +8,7 @@
 
 **已发布基线：v0.8 连枝版（v0.8.0）——支持按精确版本拉取远程依赖与打包发布包。** 简化版静态芽圃（`index.json` + zip 包，托管在 GitHub Pages 等静态服务器即可）支持 `ya fetch`（预拉取与离线缓存）和 `ya pack`（打包并更新索引）。官方在线芽圃：**https://qianchengyuan.github.io/ya-lang/nursery/**。v0.7 的 LSP / VS Code 扩展、v0.6 的[在线演练场](https://qianchengyuan.github.io/ya-lang/playground.html)继续可用。
 
-> **当前主干包含未发布改进**：字面量 `match`（Int/Float/String/Bool）、`break`/`continue`、降低优先级的 `not`、后缀 `?`、记录 `with` 局部更新、列表 `.set/.remove_at/.contains`、普通 wheel 自带 `stdlib`、多错误一次报告与上下文片段、LSP 模块补全/参数签名/`codeAction`、token 格式化器、独立 `test_` 用例运行器，以及演练场 Pyodide 镜像/离线部署。**这些改进尚未打成新的 release wheel**：安装包版本号仍是 `0.8.0`，旧的 v0.8.0 发布包不含新语法；体验本页最新特性请从当前源码执行 `python -m pip install .`（详见 `CHANGELOG.md`「未发布」）。
+> **当前主干包含未发布改进**：字面量 `match`（Int/Float/String/Bool）、`break`/`continue`、降低优先级的 `not`、后缀 `?`、记录 `with` 局部更新、列表 `.set/.remove_at/.contains`、普通 wheel 自带 `stdlib`、多错误一次报告与上下文片段、LSP 模块补全/参数签名/`codeAction`、token 格式化器、独立 `test_` 用例运行器，以及演练场 Pyodide 镜像/离线部署。主干还补齐了三层语言能力：**函数值/lambda/闭包与带字段构造器作值**、**`trait` 接口 + 固有/接口 `impl` + 用户自定义泛型（含 `where` 约束）**、**内建 `HashMap<K,V>`/`HashSet<T>` 与 `Option`/`Result` 常用方法**，并新增 `stdlib.json`、`stdlib.regex`、`stdlib.time`、`stdlib.args` 与解释器/JS 双后端参数透传。**这些改进尚未打成新的 release wheel**：安装包版本号仍是 `0.8.0`，旧的 v0.8.0 发布包不含新语法；体验本页最新特性请从当前源码执行 `python -m pip install .`（详见 `CHANGELOG.md`「未发布」）。
 
 ## 一分钟上手（免开发配置）
 
@@ -139,7 +139,8 @@ ya-lang/
 │   ├── SCOPE_v0.5.md     # v0.5 范围与实现笔记
 │   ├── GETTING_STARTED.md # 半小时入门教程
 │   ├── SPEC.md           # 语言规范（草案）
-│   └── ERRORS.md         # 错误码手册
+│   ├── ERRORS.md         # 错误码手册
+│   └── REVIEW.md         # 程序员视角评审：改进优先级与功能缺失清单
 ├── src/ya/               # 编译器本体（Python 原型期）
 │   ├── __init__.py
 │   ├── __main__.py
@@ -164,7 +165,7 @@ ya-lang/
 │   ├── build_site.py     # 生成静态文档网站与在线演练场到 site/（支持 Pyodide 镜像/本地包）
 │   ├── playground_page.py # 在线演练场自包含页面模板与内嵌数据
 │   └── check_docs.py     # 检查版本号与文档口径一致性（CI 运行）
-├── stdlib/               # 六个用 .ya 写成的标准库模块（同时打包为 ya.stdlib 包数据）
+├── stdlib/               # 十个用 .ya 写成的标准库模块（text/list/map/math/io/test/args/json/regex/time，同时打包为 ya.stdlib 包数据）
 ├── syntaxes/             # VS Code TextMate 语法规则
 ├── examples/             # 12 个可直接运行的 .ya 程序（含单词本、浏览器交互小费示例）
 ├── tests/
@@ -180,6 +181,7 @@ ya-lang/
 │   ├── test_v07.py       # v0.7 LSP 端到端协议测试
 │   ├── test_v08.py       # v0.8 静态芽圃拉取、缓存与安全校验测试
 │   ├── test_v09.py       # 主干未发布新特性与集合/记录更新双后端回归测试
+│   ├── test_v10.py       # 函数值/接口泛型/HashMap Hash/Set/Option Result 方法与新标准库回归测试
 │   └── ya/               # ya test 运行的 .ya 测试（兼容 main 或独立 test_ 函数）
 ├── nursery/packages/     # 官方在线示例芽圃包源码（text_tools、num_stats，v0.8）
 ├── extension.js          # VS Code 语言服务器客户端（零 npm 依赖，v0.7）
@@ -196,6 +198,7 @@ ya-lang/
 | [docs/PLAN.md](docs/PLAN.md) | 开发方案：定位、语言设计、编译器架构、路线图、风险 |
 | [docs/SPEC.md](docs/SPEC.md) | 语言规范草案：词法、类型、声明、风格约定、待定问题 |
 | [docs/ERRORS.md](docs/ERRORS.md) | 错误码手册初稿：四段式报错格式、分段规则、已登记错误码 |
+| [docs/REVIEW.md](docs/REVIEW.md) | 程序员视角评审：实测缺点、功能缺失清单与 P0～P3 优先级排期 |
 | [FUTURE.md](FUTURE.md) | 暂缓清单：想到但当前阶段不做的点子 |
 | [CHANGELOG.md](CHANGELOG.md) | 每个版本做了什么 |
 | [docs/SCOPE_v0.2.md](docs/SCOPE_v0.2.md) | v0.2 范围、语法决定与实现笔记 |
@@ -217,7 +220,7 @@ ya-lang/
 | ✅ v0.6 | 试种 | 浏览器在线演练场免安装直接运行，GitHub Pages 自动发布 |
 | ✅ v0.7 | 分枝 | `ya lsp` 语言服务器与 VS Code 智能提示（诊断、悬停、补全、跳转） |
 | ✅ v0.8 | 连枝 | 简化版静态芽圃：`ya fetch` 远程拉取与离线缓存、`ya pack` 打包发布、官方 Pages 芽圃 |
-| 主干（未发布） | 新用户体验收口 | 字面量 match / `?` / 循环控制 / `with` 更新、非编辑安装带标准库、报错聚合与快速修复、token 格式化与独立测试用例、离线演练场 |
+| 主干（未发布） | 新用户体验收口 + 语言表达力补齐 | 字面量 match / `?` / 循环控制 / `with` 更新、非编辑安装带标准库、报错聚合与快速修复、token 格式化与独立测试用例、离线演练场；函数值/闭包、`trait`/`impl` 与用户泛型、HashMap/HashSet、Option/Result 方法、json/regex/time/args 标准库 |
 | v1.0 | 立枝 | 语言规范冻结，10 位以上真实用户 |
 | v2.0 | 成树 | 有真实项目用它写成并持续维护 |
 

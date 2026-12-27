@@ -128,8 +128,16 @@ function __toText(v, quote) {
     return String(v);
   }
   if (typeof v === "string") return quote ? `"${v}"` : v;
+  if (typeof v === "function") return `<fn ${v.__yaName || "<lambda>"}>`;
   if (Array.isArray(v)) {
     return "[" + v.map((x) => __toText(x, true)).join(", ") + "]";
+  }
+  if (v instanceof Map) {
+    return "{" + Array.from(v.entries()).map(([k, val]) =>
+      `${__toText(k, true)}: ${__toText(val, true)}`).join(", ") + "}";
+  }
+  if (v instanceof Set) {
+    return "{" + Array.from(v).map((x) => __toText(x, true)).join(", ") + "}";
   }
   if (v && v.__e === true) {
     if (!v.__f.length) return v.__v;
@@ -146,6 +154,18 @@ function __eq(a, b) {
   if (a === b) return true;
   if (Array.isArray(a) && Array.isArray(b)) {
     return a.length === b.length && a.every((x, i) => __eq(x, b[i]));
+  }
+  if (a instanceof Map && b instanceof Map) {
+    if (a.size !== b.size) return false;
+    for (const [k, v] of a) {
+      if (!b.has(k) || !__eq(v, b.get(k))) return false;
+    }
+    return true;
+  }
+  if (a instanceof Set && b instanceof Set) {
+    if (a.size !== b.size) return false;
+    for (const x of a) if (!b.has(x)) return false;
+    return true;
   }
   if (a && b && typeof a === "object" && typeof b === "object") {
     if (a.__e === true && b.__e === true) {
@@ -410,6 +430,170 @@ function __field(rec, name, site) {
   }
   __fault("E0311", `这个值上没有字段「${name}」`, "检查记录类型里声明了哪些字段。", site);
 }
+
+// ---- 第三层：函数值、接口方法分派、集合与可恢复错误处理 ----
+
+function __typeName(v) {
+  if (typeof v === "bigint") return "Int";
+  if (typeof v === "number") return "Float";
+  if (typeof v === "string") return "String";
+  if (typeof v === "boolean") return "Bool";
+  if (Array.isArray(v)) return "List";
+  if (v instanceof Map) return "HashMap";
+  if (v instanceof Set) return "HashSet";
+  if (v && v.__e === true) return v.__t;
+  if (v && v.__r === true) return v.__t;
+  return undefined;
+}
+
+function __dispatch(recv, name, site) {
+  const t = __typeName(recv);
+  const fn = __METHODS[t + "\u0000" + name];
+  if (typeof fn !== "function") {
+    __fault("E0311", `类型 ${t} 没有找到方法「${name}」的实现`,
+      "确认该类型已经用 impl 实现了对应接口方法。", site);
+  }
+  return fn;
+}
+
+function __panic(message, site) { __abort(message, site); }
+function __commandArgs() { return __isNode ? process.argv.slice(2) : []; }
+function __timeNow() { return BigInt(Math.floor(Date.now() / 1000)); }
+function __timeNowMs() { return BigInt(Date.now()); }
+function __fromCodePoint(code) {
+  if (code < 0n || code > 0x10FFFFn) return __enum("Option", "None", []);
+  const n = Number(code);
+  if (n >= 0xD800 && n <= 0xDFFF) return __enum("Option", "None", []);
+  return __enum("Option", "Some", [String.fromCodePoint(n)]);
+}
+
+function __yaRegexSource(pattern) {
+  let p = pattern;
+  let flags = "u";
+  const m = /^\(\?([aiLmsux]+)\)/.exec(p);
+  if (m) {
+    p = p.slice(m[0].length);
+    for (const c of m[1]) {
+      if (c === "i" || c === "m" || c === "s") flags += c;
+    }
+  }
+  return [p, flags];
+}
+function __regexErr(e) {
+  return __err("正则表达式无效：" + (e && e.message ? e.message : String(e)));
+}
+function __regexMatches(pattern, text) {
+  try {
+    const [p, f] = __yaRegexSource(pattern);
+    return __ok(new RegExp(p, f).test(text));
+  } catch (e) { return __regexErr(e); }
+}
+function __regexFindAll(pattern, text) {
+  try {
+    const [p, f] = __yaRegexSource(pattern);
+    const re = new RegExp(p, f + "g");
+    const out = [];
+    for (const m of text.matchAll(re)) out.push(m[0]);
+    return __ok(out);
+  } catch (e) { return __regexErr(e); }
+}
+function __regexReplace(pattern, text, replacement) {
+  try {
+    const [p, f] = __yaRegexSource(pattern);
+    const re = new RegExp(p, f + "g");
+    return __ok(text.replace(re, () => replacement));
+  } catch (e) { return __regexErr(e); }
+}
+function __regexSplit(pattern, text) {
+  try {
+    const [p, f] = __yaRegexSource(pattern);
+    if (p === "") return __ok([""].concat(Array.from(text), [""]));
+    return __ok(text.split(new RegExp(p, f)));
+  } catch (e) { return __regexErr(e); }
+}
+
+function __strTryToInt(s) {
+  const text = s.trim();
+  const m = /^([+-]?)([0-9]+)$/.exec(text);
+  if (!m) return __enum("Option", "None", []);
+  let value = BigInt(m[2]);
+  if (m[1] === "-") value = -value;
+  if (value < __INT_MIN || value > __INT_MAX) return __enum("Option", "None", []);
+  return __enum("Option", "Some", [value]);
+}
+function __strTryToFloat(s) {
+  const text = s.trim();
+  if (!/^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$/.test(text)) {
+    return __enum("Option", "None", []);
+  }
+  return __enum("Option", "Some", [Number(text)]);
+}
+function __strTryAt(s, i) {
+  const cs = __strChars(s);
+  if (i < 0n || i >= BigInt(cs.length)) return __enum("Option", "None", []);
+  return __enum("Option", "Some", [cs[Number(i)]]);
+}
+function __listTryGet(a, i) {
+  if (i < 0n || i >= BigInt(a.length)) return __enum("Option", "None", []);
+  return __enum("Option", "Some", [a[Number(i)]]);
+}
+
+function __mapLen(m) { return BigInt(m.size); }
+function __mapIsEmpty(m) { return m.size === 0; }
+function __mapGet(m, k) {
+  return m.has(k) ? __enum("Option", "Some", [m.get(k)]) : __enum("Option", "None", []);
+}
+function __mapContainsKey(m, k) { return m.has(k); }
+function __mapInsert(m, k, v) {
+  if (m.has(k)) {
+    const old = m.get(k);
+    m.set(k, v);
+    return __enum("Option", "Some", [old]);
+  }
+  m.set(k, v);
+  return __enum("Option", "None", []);
+}
+function __mapRemove(m, k) {
+  if (!m.has(k)) return __enum("Option", "None", []);
+  const old = m.get(k);
+  m.delete(k);
+  return __enum("Option", "Some", [old]);
+}
+function __mapKeys(m) { return Array.from(m.keys()); }
+function __mapValues(m) { return Array.from(m.values()); }
+function __mapClear(m) { m.clear(); return undefined; }
+
+function __setLen(s) { return BigInt(s.size); }
+function __setIsEmpty(s) { return s.size === 0; }
+function __setContains(s, v) { return s.has(v); }
+function __setInsert(s, v) {
+  if (s.has(v)) return false;
+  s.add(v);
+  return true;
+}
+function __setRemove(s, v) {
+  if (s.has(v)) { s.delete(v); return true; }
+  return false;
+}
+function __setClear(s) { s.clear(); return undefined; }
+
+function __optIsSome(v) { return v.__v === "Some"; }
+function __optIsNone(v) { return v.__v === "None"; }
+function __optOkOr(v, thunk) {
+  return v.__v === "Some" ? __ok(v.__f[0]) : __err(thunk());
+}
+function __resIsOk(v) { return v.__v === "Ok"; }
+function __resIsErr(v) { return v.__v === "Err"; }
+function __resOkOpt(v) {
+  return v.__v === "Ok" ? __enum("Option", "Some", [v.__f[0]]) : __enum("Option", "None", []);
+}
+function __resErrOpt(v) {
+  return v.__v === "Err" ? __enum("Option", "Some", [v.__f[0]]) : __enum("Option", "None", []);
+}
+function __resMapErr(v, fn, site) {
+  if (v.__v === "Ok") return v;
+  return __err(__call(fn, site, [v.__f[0]]));
+}
 '''
 
 
@@ -460,10 +644,17 @@ class _JsEmitter:
         self.next_fn = 0
         self.next_tmp = 0
         self._fn_counter = 0
+        self.global_fn_ids: set[int] = set()
         for m in self.modules:
             for item in m.program.items:
                 if isinstance(item, N.FnDecl):
                     self.fn_name(item.sym)
+                    self.global_fn_ids.add(id(item.sym))
+            for im in getattr(m, "impls", []) or []:
+                for fn in im.methods:
+                    if getattr(fn, "sym", None) is not None:
+                        self.fn_name(fn.sym)
+                        self.global_fn_ids.add(id(fn.sym))
 
     # ---- 名字与位置 ----
 
@@ -501,10 +692,22 @@ class _JsEmitter:
         for m in self.modules:
             sources[m.display] = m.source
         chunk: list[str] = []
+        method_table: dict[str, str] = {}
         for m in self.modules:
             for item in m.program.items:
                 if isinstance(item, N.FnDecl):
                     chunk.extend(self.fn(item))
+            for im in getattr(m, "impls", []) or []:
+                owner = getattr(getattr(im, "sym", None), "owner", None)
+                tname = owner.name if owner is not None else str(im.type_name).split("<")[0].strip()
+                for fn in im.methods:
+                    sym = getattr(fn, "sym", None)
+                    if sym is not None:
+                        method_table[tname + "\u0000" + fn.name] = self.fn_name(sym)
+                        chunk.extend(self.fn(fn))
+        table_entries = ", ".join(
+            f"{_js_str(k)}: {v}" for k, v in sorted(method_table.items()))
+        chunk.insert(0, f"const __METHODS = {{{table_entries}}};")
         main_sym = self.entry.functions["main"]
         main_name = self.fn_name(main_sym)
         entry_site = "[" + ",".join([_js_str(self.entry.display), "1", "1", "1"]) + "]"
@@ -542,8 +745,57 @@ class _JsEmitter:
             "    throw e;",
             "  }",
             "}",
+            f"{name}.__yaName = {_js_str(fn.name)};",
         ])
         return lines
+
+    def fn_value(self, params: list[N.Param], body: N.Block,
+                 name: str | None = None) -> str:
+        """把 lambda / 局部函数编译为箭头函数（闭包依赖 JS 词法作用域）。"""
+        rendered = ", ".join(self.var_name(p.sym) for p in params)
+        arrow: list[str] = [f"(({rendered}) => {{", "  try {"]
+        arrow.extend(self.block_value(body, 4))
+        arrow.extend([
+            "  } catch (e) {",
+            "    if (e && e.__yaReturn === true) return e.value;",
+            "    throw e;",
+            "  }",
+            "})",
+        ])
+        if name is None:
+            return "\n".join(arrow)
+        t = self.tmp("fn")
+        lines = ["(() => {", f"  const {t} = " + "\n".join(arrow).lstrip() + ";"]
+        lines.append(f"  {t}.__yaName = {_js_str(name)};")
+        lines.append(f"  return {t};")
+        lines.append("})()")
+        return "\n".join(lines)
+
+    def builtin_value(self, name: str, node: Any) -> str:
+        """把内建函数当作一等值使用时，包装成可直接调用的 JS 函数。"""
+        site = self._site(node)
+        if name == "print":
+            return "((...a) => __print(a))"
+        if name == "input":
+            return f"(() => __input({site}))"
+        if name in ("abort", "panic"):
+            return f"((m) => __abort(m, {site}))"
+        simple = {
+            "read_file": "__readFile",
+            "write_file": "__writeFile",
+            "random": "__random",
+            "command_args": "__commandArgs",
+            "time_now": "__timeNow",
+            "time_now_ms": "__timeNowMs",
+            "from_code_point": "__fromCodePoint",
+            "regex_matches": "__regexMatches",
+            "regex_find_all": "__regexFindAll",
+            "regex_replace": "__regexReplace",
+            "regex_split": "__regexSplit",
+        }
+        if name in simple:
+            return simple[name]
+        raise AssertionError(f"内建函数 {name} 不能当作值使用")
 
     # ---- 语句与块 ----
 
@@ -583,6 +835,9 @@ class _JsEmitter:
 
     def stmt(self, node: Any, indent: int) -> list[str]:
         pad = " " * indent
+        if isinstance(node, N.FnDecl):
+            value = self.fn_value(node.params, node.body, node.name)
+            return [pad + f"let {self.var_name(node.sym)} = {value};"]
         if isinstance(node, N.VarDecl):
             value = self.expr(node.value) if node.value is not None else "undefined"
             return [pad + f"let {self.var_name(node.sym)} = {value};"]
@@ -691,6 +946,12 @@ class _JsEmitter:
             return self.binary(node)
         if isinstance(node, N.Call):
             return self.call(node)
+        if isinstance(node, N.CallExpr):
+            callee = self.expr(node.callee)
+            rendered = ", ".join(self.expr(a) for a in node.args)
+            return f"__call({callee}, {self._site(node)}, [{rendered}])"
+        if isinstance(node, N.LambdaExpr):
+            return self.fn_value(node.params, node.body)
         if isinstance(node, N.MethodCall):
             return self.method(node)
         if isinstance(node, N.Block):
@@ -739,7 +1000,17 @@ class _JsEmitter:
         if sym.kind == "ctor":
             tname = sym.owner.name if sym.owner is not None else sym.ty
             variant = sym.variant or sym.name
+            if sym.arity and sym.arity > 0:
+                return (f"((...a) => __enum({_js_str(tname)}, {_js_str(variant)}, a))")
             return f"__enum({_js_str(tname)}, {_js_str(variant)}, [])"
+        if sym.kind == "builtin":
+            return self.builtin_value(sym.name, node)
+        if sym.kind == "fn":
+            if id(sym) in self.global_fn_ids:
+                return self.fn_name(sym)
+            return self.var_name(sym)
+        if sym.kind == "method":
+            return self.fn_name(sym)
         return self.var_name(sym)
 
     def unary(self, node: N.Unary) -> str:
@@ -811,13 +1082,40 @@ class _JsEmitter:
                 return "__random()"
             if name == "abort":
                 return f"__abort({rendered}, {site})"
+            if name == "panic":
+                return f"__abort({rendered}, {site})"
+            if name == "command_args":
+                return "__commandArgs()"
+            if name == "time_now":
+                return "__timeNow()"
+            if name == "time_now_ms":
+                return "__timeNowMs()"
+            if name == "from_code_point":
+                return f"__fromCodePoint({rendered})"
+            if name in ("HashMap", "Map"):
+                return "new Map()"
+            if name in ("HashSet", "Set"):
+                return "new Set()"
+            if name == "regex_matches":
+                return f"__regexMatches({rendered})"
+            if name == "regex_find_all":
+                return f"__regexFindAll({rendered})"
+            if name == "regex_replace":
+                return f"__regexReplace({rendered})"
+            if name == "regex_split":
+                return f"__regexSplit({rendered})"
             raise AssertionError(name)
         if sym.kind == "ctor":
             tname = sym.owner.name if sym.owner is not None else (sym.ty or name)
             variant = sym.variant or name
             rendered = ", ".join(self.expr(a) for a in args)
             return f"__enum({_js_str(tname)}, {_js_str(variant)}, [{rendered}])"
-        fn_name = self.fn_name(sym)
+        if sym.kind in ("let", "var", "param") or (
+                sym.kind == "fn" and id(sym) not in self.global_fn_ids):
+            # 变量里保存的函数值 / 局部函数：调用时读取对应变量，而不是按函数声明命名。
+            fn_name = self.var_name(sym)
+        else:
+            fn_name = self.fn_name(sym)
         rendered = ", ".join(self.expr(a) for a in args)
         return f"__call({fn_name}, {self._site(node)}, [{rendered}])"
 
@@ -829,11 +1127,24 @@ class _JsEmitter:
         name = node.name
         rty = node.receiver.ty or ""
         site = self._site(node, node.name_span)
-        if rty.startswith("List<"):
+        user = getattr(node, "user_method", None)
+        if user is not None:
+            if isinstance(getattr(user, "decl", None), N.TraitMethod):
+                # 接口约束（类型变量）调用：按运行时类型动态分派，接收者只求值一次。
+                r = self.tmp("recv")
+                rest = "".join(", " + a for a in args)
+                return (f"(({r}) => __call(__dispatch({r}, {_js_str(name)}, {site}), "
+                        f"{site}, [{r}{rest}]))({recv})")
+            values = ", ".join([recv] + args)
+            return f"__call({self.fn_name(user)}, {site}, [{values}])"
+        base = rty.split("<", 1)[0].strip()
+        if base == "List":
             if name == "len":
                 return f"__listLen({recv})"
             if name == "get":
                 return f"__listGet({recv}, {args[0]}, {site})"
+            if name == "try_get":
+                return f"__listTryGet({recv}, {args[0]})"
             if name == "push":
                 return f"__listPush({recv}, {args[0]})"
             if name == "set":
@@ -842,6 +1153,70 @@ class _JsEmitter:
                 return f"__listRemoveAt({recv}, {args[0]}, {site})"
             if name == "contains":
                 return f"__listContains({recv}, {args[0]})"
+            raise AssertionError(name)
+        if base in ("HashMap", "Map"):
+            if name == "len":
+                return f"__mapLen({recv})"
+            if name == "is_empty":
+                return f"__mapIsEmpty({recv})"
+            if name == "get":
+                return f"__mapGet({recv}, {args[0]})"
+            if name == "contains_key":
+                return f"__mapContainsKey({recv}, {args[0]})"
+            if name == "insert":
+                return f"__mapInsert({recv}, {args[0]}, {args[1]})"
+            if name == "remove":
+                return f"__mapRemove({recv}, {args[0]})"
+            if name == "keys":
+                return f"__mapKeys({recv})"
+            if name == "values":
+                return f"__mapValues({recv})"
+            if name == "clear":
+                return f"__mapClear({recv})"
+            raise AssertionError(name)
+        if base in ("HashSet", "Set"):
+            if name == "len":
+                return f"__setLen({recv})"
+            if name == "is_empty":
+                return f"__setIsEmpty({recv})"
+            if name == "contains":
+                return f"__setContains({recv}, {args[0]})"
+            if name == "insert":
+                return f"__setInsert({recv}, {args[0]})"
+            if name == "remove":
+                return f"__setRemove({recv}, {args[0]})"
+            if name == "clear":
+                return f"__setClear({recv})"
+            raise AssertionError(name)
+        if base == "Option":
+            if name == "is_some":
+                return f"__optIsSome({recv})"
+            if name == "is_none":
+                return f"__optIsNone({recv})"
+            if name == "unwrap_or":
+                r = self.tmp("recv")
+                return (f"(({r}) => {r}.__v === \"Some\" ? {r}.__f[0] : "
+                        f"({args[0]}))({recv})")
+            if name == "ok_or":
+                r = self.tmp("recv")
+                return (f"(({r}) => {r}.__v === \"Some\" ? __ok({r}.__f[0]) : "
+                        f"__err(({args[0]})))({recv})")
+            raise AssertionError(name)
+        if base == "Result":
+            if name == "is_ok":
+                return f"__resIsOk({recv})"
+            if name == "is_err":
+                return f"__resIsErr({recv})"
+            if name == "unwrap_or":
+                r = self.tmp("recv")
+                return (f"(({r}) => {r}.__v === \"Ok\" ? {r}.__f[0] : "
+                        f"({args[0]}))({recv})")
+            if name == "ok":
+                return f"__resOkOpt({recv})"
+            if name == "err":
+                return f"__resErrOpt({recv})"
+            if name == "map_err":
+                return f"__resMapErr({recv}, {args[0]}, {site})"
             raise AssertionError(name)
         if rty == "String":
             unary = {
@@ -855,6 +1230,12 @@ class _JsEmitter:
                 return f"__strToInt({recv}, {site})"
             if name == "to_float":
                 return f"__strToFloat({recv}, {site})"
+            if name == "try_to_int":
+                return f"__strTryToInt({recv})"
+            if name == "try_to_float":
+                return f"__strTryToFloat({recv})"
+            if name == "try_at":
+                return f"__strTryAt({recv}, {args[0]})"
             if name == "at":
                 return f"__strAt({recv}, {args[0]}, {site})"
             if name == "slice":
@@ -888,6 +1269,8 @@ class _JsEmitter:
             if name == "to_string":
                 return f"__toText({recv}, false)"
             raise AssertionError(name)
+        if name == "to_string":
+            return f"__toText({recv}, false)"
         raise AssertionError(f"未知接收者类型 {rty} 的方法 {name}")
 
     def if_expr(self, node: N.IfExpr) -> str:

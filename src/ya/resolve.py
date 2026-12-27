@@ -22,6 +22,33 @@ from . import nodes as N
 from .diagnostics import CompileError, Diagnostic, Related, Span
 from .modules import TypeInfo
 
+
+def _split_type_name(name: str) -> tuple[str, list[str]]:
+    """把 'Box<Int, String>' 拆成 ('Box', ['Int', 'String'])；不是泛型时参数为空。"""
+    if "<" not in name or not name.endswith(">"):
+        return name, []
+    base, rest = name.split("<", 1)
+    inner = rest[:-1]
+    args: list[str] = []
+    depth = 0
+    cur = ""
+    for ch in inner:
+        if ch in "(<":
+            depth += 1
+            cur += ch
+        elif ch in ")>":
+            depth -= 1
+            cur += ch
+        elif ch == "," and depth == 0:
+            args.append(cur.strip())
+            cur = ""
+        else:
+            cur += ch
+    if cur.strip():
+        args.append(cur.strip())
+    return base, args
+
+
 # 顶层函数通过名字调用的内建函数
 BUILTINS: dict[str, dict[str, Any]] = {
     # name -> {arity: None 表示个数不限, ret: 返回类型, params: 参数类型}
@@ -31,6 +58,20 @@ BUILTINS: dict[str, dict[str, Any]] = {
     "write_file": {"arity": 2, "ret": "Result<Bool,String>", "params": ["String", "String"]},
     "random": {"arity": 0, "ret": "Float", "params": []},
     "abort": {"arity": 1, "ret": "Never", "params": ["String"]},
+    "panic": {"arity": 1, "ret": "Never", "params": ["String"]},
+    "command_args": {"arity": 0, "ret": "List<String>", "params": []},
+    "time_now": {"arity": 0, "ret": "Int", "params": []},
+    "time_now_ms": {"arity": 0, "ret": "Int", "params": []},
+    "from_code_point": {"arity": 1, "ret": "Option<String>", "params": ["Int"]},
+    "regex_matches": {"arity": 2, "ret": "Result<Bool,String>", "params": ["String", "String"]},
+    "regex_find_all": {"arity": 2, "ret": "Result<List<String>,String>", "params": ["String", "String"]},
+    "regex_replace": {"arity": 3, "ret": "Result<String,String>", "params": ["String", "String", "String"]},
+    "regex_split": {"arity": 2, "ret": "Result<List<String>,String>", "params": ["String", "String"]},
+    # 集合构造器：类型由检查器从上下文推断，运行时创建空集合
+    "HashMap": {"arity": 0, "ret": "Void", "params": []},
+    "HashSet": {"arity": 0, "ret": "Void", "params": []},
+    "Map": {"arity": 0, "ret": "Void", "params": []},
+    "Set": {"arity": 0, "ret": "Void", "params": []},
 }
 
 
@@ -49,6 +90,9 @@ class Sym:
     pub: bool = False
     owner: Optional[TypeInfo] = None   # 构造器所属类型
     variant: str = ""                  # 构造器分支名
+    type_params: list[str] = field(default_factory=list)       # 泛型函数/方法的类型参数
+    constraints: list[tuple[str, str]] = field(default_factory=list)  # where 约束
+    impl_decl: Any = None              # 方法所属的 ImplDecl
 
 
 class _Resolver:
@@ -109,11 +153,17 @@ class _Resolver:
         if module is not None:
             self.module = module
 
-        # 第一遍：登记全部类型、枚举构造器与函数；单条声明出错不阻止其余声明。
+        # 第一遍：登记全部类型、trait 与函数；单条声明出错不阻止其余声明。
         for item in program.items:
             if isinstance(item, N.TypeDecl):
                 try:
                     self._register_type(item)
+                except CompileError as err:
+                    self.errors.extend(err.diagnostics)
+                    item.has_error = True
+            elif isinstance(item, N.TraitDecl):
+                try:
+                    self._register_trait(item)
                 except CompileError as err:
                     self.errors.extend(err.diagnostics)
                     item.has_error = True
@@ -122,7 +172,9 @@ class _Resolver:
                 try:
                     sym = Sym(item.name, "fn", item.name_span, ty=item.ret or "Void",
                               params=[p.type_name for p in item.params],
-                              arity=len(item.params), decl=item, pub=item.pub)
+                              arity=len(item.params), decl=item, pub=item.pub,
+                              type_params=list(item.type_params),
+                              constraints=list(item.constraints))
                     item.sym = sym
                     if self.module is not None:
                         self.module.functions[item.name] = sym
@@ -131,10 +183,23 @@ class _Resolver:
                     self.errors.extend(err.diagnostics)
                     item.has_error = True
 
-        # 第二遍：解析每个函数的函数体（函数体内部也按语句恢复）。
+        # 第二遍：登记 impl 块的方法签名（方法体稍后再解析）。
+        for item in program.items:
+            if isinstance(item, N.ImplDecl):
+                try:
+                    self._register_impl(item)
+                except CompileError as err:
+                    self.errors.extend(err.diagnostics)
+                    item.has_error = True
+
+        # 第三遍：解析每个函数与 impl 方法的函数体。
         for item in program.items:
             if isinstance(item, N.FnDecl) and not getattr(item, "has_error", False):
                 self._resolve_fn(item)
+            elif isinstance(item, N.ImplDecl) and not getattr(item, "has_error", False):
+                for fn in item.methods:
+                    if not getattr(fn, "has_error", False):
+                        self._resolve_fn(fn, owner=item.sym.owner if item.sym else None)
         if self.errors:
             raise CompileError(self.errors)
 
@@ -145,15 +210,25 @@ class _Resolver:
             if isinstance(item, N.TypeDecl):
                 self._register_type(item)
                 return
+            if isinstance(item, N.TraitDecl):
+                self._register_trait(item)
+                return
             if isinstance(item, N.FnDecl):
                 sym = Sym(item.name, "fn", item.name_span, ty=item.ret or "Void",
                           params=[p.type_name for p in item.params],
-                          arity=len(item.params), decl=item, pub=item.pub)
+                          arity=len(item.params), decl=item, pub=item.pub,
+                          type_params=list(item.type_params),
+                          constraints=list(item.constraints))
                 item.sym = sym
                 if self.module is not None:
                     self.module.functions[item.name] = sym
                 self._declare_global(sym, "函数")
                 self._resolve_fn(item)
+            elif isinstance(item, N.ImplDecl):
+                self._register_impl(item)
+                for fn in item.methods:
+                    if not getattr(fn, "has_error", False):
+                        self._resolve_fn(fn, owner=item.sym.owner if item.sym else None)
             elif not isinstance(item, N.UseDecl):
                 self.scopes = [self.globals]
                 self._resolve_stmt(item)
@@ -176,7 +251,7 @@ class _Resolver:
                       "给其中一个换个名字。",
                       (Related(prev.name_span, f"「{td.name}」之前在这里定义过"),))
         ti = TypeInfo(td.name, self.module, td.kind, td.variants, td.fields,
-                      td.pub, td)
+                      td.pub, td, type_params=list(td.type_params))
         td.sym = Sym(td.name, "type", td.name_span, decl=ti, pub=td.pub)
         if self.module is not None:
             self.module.types[td.name] = ti
@@ -193,12 +268,109 @@ class _Resolver:
                            owner=ti, variant=v.name)
                 self._declare_global(ctor, "构造器")
 
-    def _resolve_fn(self, fn: N.FnDecl) -> None:
-        self.scopes = [self.globals, {}]
+    def _register_trait(self, td: N.TraitDecl) -> None:
+        if td.name in self.globals:
+            prev = self.globals[td.name]
+            self.fail("E0402", f"「{td.name}」已经是一个函数或内建名字了，不能当作接口名",
+                      td.name_span, "给这个接口换个名字。",
+                      (Related(prev.span, f"「{td.name}」之前在这里定义过"),))
+        if self.module is not None and td.name in self.module.types:
+            prev = self.module.types[td.name]
+            self.fail("E0402", f"已经有一个叫「{td.name}」的类型或接口了", td.name_span,
+                      "给其中一个换个名字。",
+                      (Related(prev.name_span, f"「{td.name}」之前在这里定义过"),))
+        ti = TypeInfo(td.name, self.module, "trait", [], [], td.pub, td)
+        td.sym = Sym(td.name, "type", td.name_span, decl=ti, pub=td.pub)
+        if self.module is not None:
+            self.module.types[td.name] = ti
+        seen: set[str] = set()
+        for m in td.methods:
+            if m.name in seen:
+                self.fail("E0402", f"接口 {td.name} 里有两个叫「{m.name}」的方法",
+                          m.name_span, "给其中一个方法换个名字。")
+            seen.add(m.name)
+            params = [p.type_name for p in m.params]
+            for p in m.params:
+                p.sym = Sym(p.name, "param", p.name_span,
+                            ty=(td.name if p.is_self else p.type_name), mutable=False)
+            sym = Sym(m.name, "method", m.name_span, ty=m.ret or "Void",
+                      params=params, arity=len(params), decl=m, pub=td.pub,
+                      owner=ti, variant=td.name)
+            m.sym = sym
+            ti.methods[m.name] = sym
+
+    def _register_impl(self, im: N.ImplDecl) -> None:
+        type_name = im.type_name
+        base, args = _split_type_name(type_name)
+        ti = self._lookup_type(base, im.type_span)
+        if ti.kind == "trait":
+            self.fail("E0303", f"「{base}」是接口，不能用 impl 直接为它写方法",
+                      im.type_span, "用 impl 接口名 for 类型名 { ... } 为某个类型实现接口。")
+        trait_ti: TypeInfo | None = None
+        if im.trait_name is not None:
+            trait_base, _ = _split_type_name(im.trait_name)
+            trait_ti = self._lookup_type(trait_base, im.trait_span)
+            if trait_ti.kind != "trait":
+                self.fail("E0303", f"「{trait_base}」不是接口，不能出现在 impl ... for 前面",
+                          im.trait_span, "先写 trait 接口名 { ... } 声明接口。")
+        if len(args) != len(ti.type_params):
+            self.fail("E0301", f"类型「{ti.name}」需要 {len(ti.type_params)} 个类型参数，这里写了 {len(args)} 个",
+                      im.type_span, f"写成 impl {ti.name}<...> 的形式。")
+        sym = Sym(f"impl {type_name}", "impl", im.span, decl=im, pub=im.pub, owner=ti,
+                  type_params=list(im.type_params))
+        im.sym = sym
+        if self.module is not None:
+            self.module.impls.append(im)
+        seen: set[str] = set()
+        for fn in im.methods:
+            if fn.name in seen:
+                self.fail("E0402", f"在 impl {type_name} 里有两个叫「{fn.name}」的方法",
+                          fn.name_span, "给其中一个方法换个名字。")
+            seen.add(fn.name)
+            if trait_ti is not None:
+                tm = trait_ti.methods.get(fn.name)
+                if tm is None:
+                    self.fail("E0303", f"接口 {trait_ti.name} 里没有叫「{fn.name}」的方法",
+                              fn.name_span, f"检查接口声明的 {', '.join(trait_ti.methods) or '（空）'}。")
+                if len(tm.params) != len(fn.params):
+                    self.fail("E0301", f"方法「{fn.name}」与接口 {trait_ti.name} 的参数个数不一致",
+                              fn.name_span, "让实现的参数个数和接口签名一致。")
+            # self 参数的类型就是被实现的类型
+            params = [type_name if p.is_self else p.type_name for p in fn.params]
+            msym = Sym(fn.name, "method", fn.name_span, ty=fn.ret or "Void",
+                       params=params, arity=len(params), decl=fn, pub=im.pub,
+                       owner=ti, type_params=list(im.type_params) + list(fn.type_params),
+                       impl_decl=im)
+            fn.sym = msym
+            ti.methods[fn.name] = msym
+            if trait_ti is not None:
+                if fn.name in ti.trait_impls.get(trait_ti.name, {}):
+                    self.fail("E0402", f"类型 {base} 重复实现了接口 {trait_ti.name} 的方法「{fn.name}」",
+                              fn.name_span, "一个类型对同一接口只能有一份实现。")
+                ti.trait_impls.setdefault(trait_ti.name, {})[fn.name] = msym
+        if trait_ti is not None:
+            ti.traits.append(trait_ti.name)
+            # 检查接口方法是否都实现了
+            for mname in trait_ti.methods:
+                if mname not in ti.trait_impls.get(trait_ti.name, {}):
+                    self.fail("E0303", f"类型 {base} 没有实现接口 {trait_ti.name} 的方法「{mname}」",
+                              im.span, f"在 impl {trait_ti.name} for {base} 里补上方法 {mname}。")
+
+    def _resolve_fn(self, fn: N.FnDecl, owner: Optional[TypeInfo] = None,
+                    local: bool = False) -> None:
+        saved = self.scopes
+        if local:
+            self.scopes = saved + [{}]
+        else:
+            self.scopes = [self.globals, {}]
         try:
             for p in fn.params:
                 try:
-                    sym = Sym(p.name, "param", p.name_span, ty=p.type_name, mutable=False)
+                    if p.is_self:
+                        sym = Sym(p.name, "param", p.name_span, mutable=False,
+                                  ty=owner.name if owner is not None else "Self")
+                    else:
+                        sym = Sym(p.name, "param", p.name_span, ty=p.type_name, mutable=False)
                     p.sym = sym
                     self._declare_param_or_local(sym, "参数")
                 except CompileError as err:
@@ -206,7 +378,7 @@ class _Resolver:
                     p.has_error = True
             self._resolve_stmt_list(fn.body.items, fn.body)
         finally:
-            self.scopes = [self.globals]
+            self.scopes = saved if local else [self.globals]
 
     def _declare_var_symbol(self, node: N.VarDecl, broken: bool = False) -> None:
         sym = Sym(node.name, "var" if node.mutable else "let", node.name_span,
@@ -249,6 +421,16 @@ class _Resolver:
     # ---- 语句 ----
 
     def _resolve_stmt(self, node: Any) -> None:
+        if isinstance(node, N.FnDecl):
+            # 局部函数：先声明自己（允许递归），再解析函数体；可以捕获外层局部变量。
+            sym = Sym(node.name, "fn", node.name_span, ty=node.ret or "Void",
+                      params=[p.type_name for p in node.params], arity=len(node.params),
+                      decl=node, type_params=list(node.type_params),
+                      constraints=list(node.constraints))
+            node.sym = sym
+            self._declare_param_or_local(sym, "函数")
+            self._resolve_fn(node, local=True)
+            return
         if isinstance(node, N.VarDecl):
             if node.value is not None:
                 self._resolve_expr(node.value)
@@ -401,12 +583,9 @@ class _Resolver:
             sym = self.lookup(node.name)
             if sym is None:
                 self.fail("E0401", f"名字「{node.name}」还没有声明", node.span, self._suggest(node.name))
-            if sym.kind in ("fn", "builtin"):
-                self.fail("E0301", f"函数「{node.name}」不能当作值来使用", node.span,
-                          f"把它调用起来：{node.name}(...)。v0.2 还不支持把函数当参数传递。")
+            # 函数名、内建函数和构造器现在都可以当作值使用（函数值 / 构造器函数值）。
             if sym.kind == "ctor" and sym.arity != 0:
-                self.fail("E0301", f"构造器「{node.name}」不能当作值来使用", node.span,
-                          f"写成 {node.name}(...) 来构造一个值；无字段分支才能直接用名字。")
+                pass  # 有字段构造器作为值使用时由检查阶段赋予函数类型
             node.sym = sym
             return
         if isinstance(node, (N.Unary, N.TryExpr)):
@@ -464,13 +643,27 @@ class _Resolver:
                 if sym is None:
                     self.fail("E0401", f"找不到名叫「{node.name}」的函数", node.name_span,
                               self._suggest_fn(node.name))
-                if sym.kind not in ("fn", "builtin", "ctor"):
-                    self.fail("E0302", f"「{node.name}」是一个变量，不是函数，不能用圆括号调用", node.name_span,
-                              "只有函数名或构造器名后面才能跟圆括号；想写调用，请检查是不是写错了名字。")
+                # 变量/参数也可能是函数类型的值，这里先允许，由类型检查判断。
                 node.sym = sym
                 node.type_info = sym.owner
             for arg in node.args:
                 self._resolve_expr(arg)
+            return
+        if isinstance(node, N.CallExpr):
+            self._resolve_expr(node.callee)
+            for arg in node.args:
+                self._resolve_expr(arg)
+            return
+        if isinstance(node, N.LambdaExpr):
+            self.scopes.append({})
+            try:
+                for p in node.params:
+                    sym = Sym(p.name, "param", p.name_span, ty=p.type_name, mutable=False)
+                    p.sym = sym
+                    self._declare_param_or_local(sym, "参数")
+                self._resolve_block(node.body, new_scope=True)
+            finally:
+                self.scopes.pop()
             return
         if isinstance(node, N.MethodCall):
             if (isinstance(node.receiver, N.VarRef)

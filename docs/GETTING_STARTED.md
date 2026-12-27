@@ -105,7 +105,7 @@ fn main() {
 }
 ```
 
-`use stdlib.text` 导入仓库根目录下的 `stdlib/text.ya`，之后用 `text.函数名` 调用。标准库共六个模块：
+`use stdlib.text` 导入仓库根目录下的 `stdlib/text.ya`，之后用 `text.函数名` 调用。标准库共十个模块（v0.3 首批六个，主干新增 `args`/`json`/`regex`/`time` 四个）：
 
 | 模块 | 用途 |
 | ---- | ---- |
@@ -115,6 +115,10 @@ fn main() {
 | `stdlib.map` | 字符串键到整数值的轻量映射 `StrIntMap`（插入/删除返回新映射） |
 | `stdlib.io` | 读写文本文件、读一行输入 |
 | `stdlib.test` | `assert_eq_int` / `assert_true` / `fail` 等断言 |
+| `stdlib.args` | 命令行参数：`args.all()`、`len()`、`get(i)`、`has_flag("--x")`、`value("--name")`；`ya run 文件.ya -- 参数...` 与 Node 产物都会透传参数 |
+| `stdlib.json` | JSON 解析与生成：`json.parse(text)` / `json.stringify(value)` 返回 `Result`，`Json` 类型体系可用 `json.null()`、`json.int(1)`、`json.object([...])` 等构造与 `json.get`/`json.at`/`json.as_*` 读取 |
+| `stdlib.regex` | 正则匹配、查找、替换、切分：`matches`/`find_all`/`replace`/`split`，失败返回 `Err(原因)`（如非法正则）而不是中止程序 |
+| `stdlib.time` | 时间：`time.now()`、`time.now_ms()` 当前时间戳，`time.elapsed_ms(start_ms)` 计算耗时 |
 
 ## 第 5 步：枚举、记录与 match（7 分钟）
 

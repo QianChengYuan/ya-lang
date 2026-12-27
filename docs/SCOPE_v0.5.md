@@ -24,8 +24,8 @@
 - **模块**：被导入模块全部编译进同一份输出，模块私有函数仅通过名字解析可见性约束；入口的 `main` 在生成文件末尾自动调用；构建时若缺少 `main` 或 `main` 带参数，报与运行期相同的 E0401 / E0302。
 - **运行时错误**：沿用四段式中文报错，源码片段内嵌在生成文件中；E0701～E0707 与求值器输出一致（测试逐字比对快照）。
 - **Node / 浏览器差异**：
-  - Node：`print` 写 stdout，运行时错误写 stderr 并把退出码设为 1；`input()` 一次性读取标准输入并按行分发；`read_file`/`write_file` 使用 `node:fs`。
-  - 浏览器：`print` 追加到页面 `<pre id="ya-output">`，`input()` 使用 `prompt()`；取消输入视为输入结束（E0704）；`read_file`/`write_file` 返回 `Err("浏览器里不能直接读写本地文件")`。
+  - Node：`print` 写 stdout，运行时错误写 stderr 并把退出码设为 1；`input()` 通过 `fs.readSync` 按字节缓冲逐行读取（不一次性读完整个 stdin），管道边写边处理、交互式终端按回车即返回一行，输入耗尽报 E0704；`read_file`/`write_file` 使用 `node:fs`。
+  - 浏览器：`print` 追加到页面 `<pre id="ya-output">`，`input()` 使用 `prompt()`，弹窗文案取自最近一次 `input()` 以来 `print` 的内容（无新输出时为「请输入：」），输入结果回显到 `<pre>`；取消输入视为输入结束（E0704）；`read_file`/`write_file` 返回 `Err("浏览器里不能直接读写本地文件")`。
   - 生成文件用条件动态 `import("node:fs")`，浏览器打开时不会加载 Node 模块；HTML 页面把 JS 内联为 `<script type="module">`，双击（`file://`）即可运行，无需本地服务器。
 
 ## 3. 项目、构建与依赖雏形

@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import os
+import queue
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -60,15 +62,16 @@ class JsBackendTest(unittest.TestCase):
         cases: list[tuple[str, str]] = [
             ("examples/01_hello.ya", ""),
             ("examples/02_factorial.ya", ""),
+            ("examples/03_sum.ya", ""),
+            ("examples/04_even_odd.ya", ""),
             ("examples/05_shapes.ya", ""),
             ("examples/06_safe_divide.ya", ""),
             ("examples/07_list_fruit.ya", ""),
+            ("examples/08_guess_number.ya", "10\n60\n42\n"),
             ("examples/09_option_name.ya", ""),
             ("examples/10_mixed_names.ya", ""),
             ("examples/11_wordbook.ya", "3\napple\n苹果\n1\n苹果\n5\n0\n"),
-            ("tests/golden/011_module_use.ya", ""),
-            ("tests/golden/021_string_methods.ya", ""),
-            ("tests/golden/022_stdlib_modules.ya", ""),
+            ("examples/12_tip_calc.ya", "100\n15\n"),
         ]
         with tempfile.TemporaryDirectory() as tmp:
             out_dir = Path(tmp)
@@ -78,6 +81,97 @@ class JsBackendTest(unittest.TestCase):
                     expected = _cli("run", rel, stdin=stdin)
                     got = self._build_and_run(file, out_dir, stdin=stdin)
                     self.assertEqual(got.returncode, expected.returncode, got.stderr)
+                    self.assertEqual(got.stdout, expected.stdout)
+                    self.assertEqual(got.stderr, expected.stderr)
+
+    def test_input_reads_line_by_line_without_waiting_for_eof(self) -> None:
+        if NODE is None:
+            raise unittest.SkipTest("没有找到 node，跳过 JavaScript 后端运行测试")
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            file = tmp_dir / "stream.ya"
+            file.write_text(
+                'fn main() {\n    let a = input()\n    print("收到 {a}")\n'
+                '    let b = input()\n    print("收到 {b}")\n}\n',
+                encoding="utf-8", newline="\n",
+            )
+            out = tmp_dir / "stream.mjs"
+            build = _cli("build", str(file), "-o", str(out))
+            self.assertEqual(build.returncode, 0, build.stderr)
+
+            proc = subprocess.Popen(
+                [NODE, str(out)], cwd=ROOT,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                text=True, encoding="utf-8",
+            )
+            lines: queue.Queue[str] = queue.Queue()
+
+            def _reader() -> None:
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    lines.put(line)
+
+            threading.Thread(target=_reader, daemon=True).start()
+            try:
+                assert proc.stdin is not None
+                # 不关闭 stdin，模拟逐行输入：收到下一行之前必须先处理完上一行。
+                proc.stdin.write("第一行\r\n")
+                proc.stdin.flush()
+                self.assertEqual(lines.get(timeout=15).rstrip("\r\n"), "收到 第一行")
+                proc.stdin.write("second\n")
+                proc.stdin.flush()
+                self.assertEqual(lines.get(timeout=15).rstrip("\r\n"), "收到 second")
+                proc.stdin.close()
+                self.assertEqual(proc.wait(timeout=15), 0)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
+                if proc.stdout is not None:
+                    proc.stdout.close()
+                if proc.stderr is not None:
+                    proc.stderr.close()
+
+    def test_all_golden_cases_match_snapshots_on_js(self) -> None:
+        expected_dir = ROOT / "tests" / "expected"
+        cases = sorted((ROOT / "tests" / "golden").glob("*.ya"))
+        self.assertGreaterEqual(len(cases), 20)
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            for case in cases:
+                with self.subTest(case=case.stem):
+                    out_mjs = out_dir / f"{case.stem}.mjs"
+                    build = _cli("build", str(case), "-o", str(out_mjs), cwd=ROOT)
+                    out_file = expected_dir / f"{case.stem}.out"
+                    err_file = expected_dir / f"{case.stem}.err"
+                    exp_out = out_file.read_text(encoding="utf-8") if out_file.exists() else ""
+                    exp_err = err_file.read_text(encoding="utf-8") if err_file.exists() else ""
+                    if build.returncode != 0:
+                        # 编译期反例：ya build 的四段式报错必须与 .err 快照逐字一致。
+                        self.assertTrue(err_file.exists(), f"{case.stem} 编译失败但缺少 .err：{build.stderr}")
+                        self.assertEqual(build.returncode, 1)
+                        self.assertEqual(build.stderr, exp_err)
+                        continue
+                    got = _node(out_mjs, cwd=ROOT)
+                    self.assertEqual(got.returncode, 1 if exp_err else 0, got.stderr)
+                    self.assertEqual(got.stdout, exp_out)
+                    self.assertEqual(got.stderr, exp_err)
+
+    def test_ya_test_files_pass_on_js_backend(self) -> None:
+        cases = sorted((ROOT / "tests" / "ya").rglob("*_test.ya"))
+        self.assertGreaterEqual(len(cases), 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            out_dir = Path(tmp)
+            for case in cases:
+                with self.subTest(case=case.name):
+                    rel = case.relative_to(ROOT).as_posix()
+                    expected = _cli("run", rel, cwd=ROOT)
+                    self.assertEqual(expected.returncode, 0, expected.stderr)
+                    out_mjs = out_dir / f"{case.stem}.mjs"
+                    build = _cli("build", rel, "-o", str(out_mjs), cwd=ROOT)
+                    self.assertEqual(build.returncode, 0, build.stderr)
+                    got = _node(out_mjs, cwd=ROOT)
+                    self.assertEqual(got.returncode, 0, got.stderr)
                     self.assertEqual(got.stdout, expected.stdout)
                     self.assertEqual(got.stderr, expected.stderr)
 
@@ -202,6 +296,7 @@ fn main() {
             self.assertIn('<pre id="ya-output"></pre>', html)
             self.assertIn('<script type="module">', html)
             self.assertIn("__YaFault", html)
+            self.assertIn("__recentPrints", html)
             self.assertNotIn("<script src=", html)
             self.assertEqual(html.count("</script>"), 1)
             self.assertIn("page", html)

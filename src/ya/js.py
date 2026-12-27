@@ -10,7 +10,9 @@
 - `return` 编译为抛出 `__Return` 对象，由函数体 catch，这样表达式里的代码块
   可以用箭头函数 IIFE 实现而不破坏提前返回的语义；
 - 运行时错误沿用四段式中文报错，源码片段内嵌在生成文件里；
-- 浏览器里 `print` 输出到页面上的 `<pre id="ya-output">`，`input()` 使用 `prompt`。
+- Node 端 `input()` 用 `fs.readSync` 按行读取：管道可边写边处理，交互式终端按回车即返回一行；
+- 浏览器里 `print` 输出到页面上的 `<pre id="ya-output">`，`input()` 使用 `prompt`，
+  并把最近一次输入以来 `print` 的内容放进 prompt 文案、将输入回显到页面。
 """
 
 from __future__ import annotations
@@ -86,6 +88,7 @@ function __fault(code, message, hint, site) {
 }
 
 let __outEl = null;
+let __recentPrints = [];
 function __emit(line, isErr) {
   if (__isNode) {
     if (isErr) process.stderr.write(line + "\n");
@@ -96,6 +99,7 @@ function __emit(line, isErr) {
     if (!__outEl) __outEl = document.getElementById("ya-output");
     if (__outEl) {
       __outEl.textContent += line + "\n";
+      if (!isErr) __recentPrints.push(line);
       return;
     }
   }
@@ -206,32 +210,59 @@ function __print(args) {
   return undefined;
 }
 
-let __inputCache = null;
+let __inputBuf = __isNode ? Buffer.alloc(0) : null;
+let __inputEof = false;
+const __inputChunk = __isNode ? Buffer.alloc(1024) : null;
+
+function __takeLineFromBuf() {
+  const idx = __inputBuf.indexOf(10);
+  if (idx === -1) return null;
+  let line = __inputBuf.subarray(0, idx);
+  __inputBuf = __inputBuf.subarray(idx + 1);
+  if (line.length > 0 && line[line.length - 1] === 13) line = line.subarray(0, line.length - 1);
+  return line.toString("utf8");
+}
+
 function __input(site) {
   const eofHint = "确认运行时提供了足够的输入，或者用重定向把输入文件传给 ya run。";
   if (__isNode) {
-    if (__inputCache === null) {
-      let raw = "";
-      try { raw = __fs.readFileSync(0, "utf8"); } catch (e) { raw = ""; }
-      if (raw === "") __inputCache = [];
-      else {
-        const lines = raw.split(/\r?\n/);
-        if (raw.endsWith("\n")) lines.pop();
-        __inputCache = lines;
+    // 按字节缓冲读行：管道有数据即返回，交互式终端按回车即返回一行，不等到 EOF。
+    for (;;) {
+      const cached = __takeLineFromBuf();
+      if (cached !== null) return cached;
+      if (__inputEof) {
+        if (__inputBuf.length > 0) {
+          const last = __inputBuf.toString("utf8");
+          __inputBuf = Buffer.alloc(0);
+          return last;
+        }
+        __fault("E0704", "程序在等待输入，但输入已经结束了", eofHint, site);
       }
+      let n = 0;
+      try {
+        n = __fs.readSync(0, __inputChunk, 0, __inputChunk.length, null);
+      } catch (e) {
+        if (e && e.code === "EAGAIN") continue;
+        n = 0;
+      }
+      if (n <= 0) __inputEof = true;
+      else __inputBuf = Buffer.concat([__inputBuf, __inputChunk.subarray(0, n)]);
     }
-    const line = __inputCache.shift();
-    if (line === undefined) {
-      __fault("E0704", "程序在等待输入，但输入已经结束了", eofHint, site);
-    }
-    return line;
   }
+  const message = __recentPrints.length ? __recentPrints.join("\n") : "请输入：";
+  __recentPrints = [];
   let value = null;
-  if (typeof globalThis.prompt === "function") value = globalThis.prompt("请输入：");
+  if (typeof globalThis.prompt === "function") value = globalThis.prompt(message);
   if (value === null) {
     __fault("E0704", "程序在等待输入，但输入已经结束了", eofHint, site);
   }
-  return String(value);
+  const text = String(value);
+  // 同步执行时 DOM 只在 main 返回后统一渲染，回显输入让用户在页面里看到完整交互记录。
+  if (typeof document !== "undefined") {
+    if (!__outEl) __outEl = document.getElementById("ya-output");
+    if (__outEl) __outEl.textContent += text + "\n";
+  }
+  return text;
 }
 
 function __readFile(path) {
@@ -903,7 +934,7 @@ def _html_page(title: str, js: str) -> str:
 <body>
   <main>
     <h1>{safe_title}</h1>
-    <p class="hint">由芽语言（Ya）编译生成，可直接在浏览器中运行；输入框来自浏览器 prompt。</p>
+    <p class="hint">在弹出的输入框中按提示文字输入内容，你的输入会回显在下方记录里；点击「取消」表示输入结束。</p>
     <pre id="ya-output"></pre>
   </main>
   <script type="module">

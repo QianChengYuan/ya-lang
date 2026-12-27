@@ -35,7 +35,7 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 
 > 后续执行 `pip install -e .` 后，可以直接使用 `ya` 命令（由 `pyproject.toml` 的脚本入口提供）。
 >
-> `ya build examples/12_tip_calc.ya` 会在 `dist/` 下生成 `12_tip_calc.mjs` 与 `12_tip_calc.html`：双击 HTML 可在浏览器中直接运行，或用 `node dist/12_tip_calc.mjs` 在命令行运行。
+> `ya build examples/12_tip_calc.ya` 会在 `dist/` 下生成 `12_tip_calc.mjs` 与 `12_tip_calc.html`：双击 HTML 可在浏览器中直接运行（弹窗会显示对应提示文字并回显输入），或用 `node dist/12_tip_calc.mjs` 在命令行运行（支持逐行交互输入，也可重定向管道输入）。
 
 本地生成并预览文档网站：
 

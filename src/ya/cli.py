@@ -65,6 +65,13 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("repl", help="交互式执行（v0.4）")
     sub.add_parser("lsp", help="启动语言服务器（stdio LSP，提供诊断、悬停、补全与跳转）")
 
+    p_fetch = sub.add_parser("fetch", help="解析并预拉取 ya.toml 中声明的项目依赖")
+    p_fetch.add_argument("--offline", action="store_true", help="只检查本地路径/本地芽圃与缓存，不联网下载")
+
+    p_pack = sub.add_parser("pack", help="把当前项目打包为 zip（可选写入静态芽圃目录并更新 index.json）")
+    p_pack.add_argument("--index", default=None, help="静态芽圃目录：复制 zip 到此目录并更新其中的 index.json")
+    p_pack.add_argument("-o", "--out", default=None, help="zip 输出目录（默认 dist/pkg/）")
+
     return parser
 
 
@@ -229,6 +236,47 @@ def new_project(name: str) -> int:
     return 0
 
 
+def fetch_project(offline: bool = False) -> int:
+    from .project import find_project
+
+    try:
+        project = find_project(Path.cwd(), offline=offline)
+    except ProjectError as err:
+        _print_project_error(err)
+        return 1
+    if project is None:
+        _print_project_error(ProjectError(
+            "E0003", "当前目录向上没有找到 ya.toml，无法解析项目依赖",
+            "在项目根目录运行 ya fetch，或用 ya new 项目名 创建项目。",
+        ))
+        return 1
+    source_names = {"path": "本地路径", "nursery": "本地芽圃目录", "cache": "本地缓存", "remote": "静态芽圃"}
+    if not project.dependencies:
+        print("当前项目没有声明 [dependencies] 依赖。")
+        return 0
+    for name, dep in sorted(project.dependencies.items()):
+        src_label = source_names.get(dep.source, dep.source)
+        print(f"已就绪：{name} {dep.version}（{src_label}）")
+    print(f"依赖解析完成：{len(project.dependencies)} 个")
+    return 0
+
+
+def pack_project_cli(index_dir: str | None = None, out_dir: str | None = None) -> int:
+    from .registry import RegistryError, pack_project, write_to_index
+
+    try:
+        zip_path, digest = pack_project(Path.cwd(), Path(out_dir) if out_dir else None)
+        print(f"打包完成：{_display_path(zip_path)}")
+        print(f"SHA256：{digest}")
+        if index_dir:
+            idx_path = write_to_index(zip_path, Path(index_dir), digest)
+            print(f"已写入芽圃索引：{idx_path}")
+    except RegistryError as exc:
+        _print_project_error(ProjectError("E0004", exc.message, exc.hint))
+        return 1
+    return 0
+
+
 def fmt_path(paths: list[str], check_only: bool = False) -> int:
     from .fmt import format_source
 
@@ -336,6 +384,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "lsp":
         from .lsp import serve_stdio
         return serve_stdio()
+    if args.command == "fetch":
+        return fetch_project(offline=args.offline)
+    if args.command == "pack":
+        return pack_project_cli(index_dir=args.index, out_dir=args.out)
 
     print(f"ya {args.command}：未知命令。", file=sys.stderr)
     return 2

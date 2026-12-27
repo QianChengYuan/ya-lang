@@ -1,0 +1,5 @@
+[package]
+name = "num_stats"
+display = "数值小统计"
+version = "0.1.0"
+entry = "src/main.ya"

@@ -808,6 +808,68 @@ def build_site(root: Path | None = None, out: Path | None = None) -> list[Path]:
             encoding="utf-8", newline="\n",
         )
         written.append(target)
+    _build_nursery(root, out)
+    return written
+
+
+def _build_nursery(root: Path, out: Path) -> list[Path]:
+    """把 nursery/packages/ 下的官方示例包打成 zip 并生成 site/nursery/index.json 与浏览页。"""
+    import tempfile
+
+    src_path = str(root / "src")
+    if src_path not in sys.path:
+        sys.path.insert(0, src_path)
+    from ya.registry import pack_project, write_to_index
+
+    nursery_dir = out / "nursery"
+    nursery_dir.mkdir(parents=True, exist_ok=True)
+    pkg_root = root / "nursery" / "packages"
+    written: list[Path] = []
+    if not pkg_root.is_dir():
+        return written
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        for pkg_dir in sorted(pkg_root.iterdir()):
+            if pkg_dir.is_dir() and (pkg_dir / "ya.toml").is_file():
+                zip_path, digest = pack_project(pkg_dir, tmp_dir)
+                write_to_index(zip_path, nursery_dir, digest)
+                written.append(nursery_dir / zip_path.name)
+    written.append(nursery_dir / "index.json")
+
+    body = f"""
+<div class="home">
+<section class="hero">
+  <div class="hero-kicker">静态芽圃 · 按精确版本拉取</div>
+  <h1>官方在线芽圃</h1>
+  <p class="hero-lead">这是一个纯静态包索引（无需服务器数据库）：<code>index.json</code> 记录包名、版本、zip 下载地址与 sha256 校验值，配合芽语言 v0.8+ 的 <code>ya fetch</code> 或自动拉取使用。</p>
+</section>
+<section class="quickstart">
+  <h2>1. 在项目的 ya.toml 里配置芽圃索引</h2>
+  <div class="code-block"><div class="code-lang">toml</div><pre><code>[registry]
+url = "https://qianchengyuan.github.io/ya-lang/nursery/index.json"
+
+[dependencies]
+text_tools = "0.1.0"
+num_stats = "0.1.0"</code></pre></div>
+  <h2>2. 拉取依赖并运行</h2>
+  <div class="code-block"><div class="code-lang">bash</div><pre><code>ya fetch      # 预拉取到本地缓存（~/.ya/cache），之后可离线运行
+ya run        # 在 src/main.ya 中写 use text_tools 即可使用</code></pre></div>
+  <h2>3. 当前收录的包</h2>
+  <div class="doc-grid">
+    <div class="doc-card"><span class="doc-tag">v0.1.0</span><h3><code>text_tools</code></h3><p>文本小工具：repeat_text（重复文本）、exclaim（加感叹号）、quote_each（列表加括号拼接）。</p></div>
+    <div class="doc-card"><span class="doc-tag">v0.1.0</span><h3><code>num_stats</code></h3><p>数值小统计：average_int（整数列表均值）、is_even（判断奇偶）。</p></div>
+  </div>
+  <p>原始文件：<a href="index.json">index.json</a> · <a href="text_tools-0.1.0.zip">text_tools-0.1.0.zip</a> · <a href="num_stats-0.1.0.zip">num_stats-0.1.0.zip</a></p>
+</section>
+</div>
+"""
+    page_path = nursery_dir / "index.html"
+    page_path.write_text(
+        _shell("官方芽圃", body, "", None, _read_version(root), full_width=True),
+        encoding="utf-8", newline="\n",
+    )
+    written.append(page_path)
     return written
 
 

@@ -1,0 +1,16 @@
+# num_stats —— 官方芽圃示例包：简单整数列表统计
+
+pub fn average_int(xs: List<Int>) -> Float {
+    if xs.len() == 0 {
+        return 0.0
+    }
+    var total = 0
+    for x in xs {
+        total = total + x
+    }
+    return total.to_float() / xs.len().to_float()
+}
+
+pub fn is_even(n: Int) -> Bool {
+    return n % 2 == 0
+}

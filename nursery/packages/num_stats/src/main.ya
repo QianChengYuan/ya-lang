@@ -1,0 +1,7 @@
+use num_stats
+
+fn main() {
+    print("num_stats 示例包：")
+    print("均值：{num_stats.average_int([2, 4, 6])}")
+    print("10 是偶数：{num_stats.is_even(10)}")
+}

@@ -6,7 +6,46 @@
 
 芽语言是一门写给中文普通人的**静态强类型**编程语言：源码后缀 `.ya`，语法朴素，报错说人话，让人从第一行代码起就把「类型」这件事想清楚。
 
-**当前状态：v0.7 分枝版——编辑器支持实时类型诊断、悬停签名与成员补全。** 新增语言服务器 `ya lsp`（纯标准库 LSP）与零 npm 依赖的 VS Code 客户端：未保存代码即可红波浪线提示中文错误与修改建议、悬停查看变量/函数类型、跳转定义、关键字/符号/成员方法补全；v0.6 的浏览器在线演练场（**https://qianchengyuan.github.io/ya-lang/playground.html**）与 v0.5 的 `ya build` 发布物继续可用。
+**当前状态：v0.8 连枝版——支持按版本拉取远程依赖与打包发布包。** 简化版静态芽圃（`index.json` + zip 包，托管在 GitHub Pages 等静态服务器即可）就绪：新增 `ya fetch`（预拉取依赖并离线缓存）与 `ya pack`（打包并更新索引），`ya run` / `ya check` / `ya build` 可自动拉取未缓存依赖。官方在线芽圃：**https://qianchengyuan.github.io/ya-lang/nursery/**。v0.7 的语言服务器与 VS Code 扩展、v0.6 的[在线演练场](https://qianchengyuan.github.io/ya-lang/playground.html)继续可用。
+
+## 远程依赖与芽圃（v0.8）
+
+在项目的 `ya.toml` 里配置芽圃索引地址与依赖版本：
+
+```toml
+[registry]
+url = "https://qianchengyuan.github.io/ya-lang/nursery/index.json"
+
+[dependencies]
+text_tools = "0.1.0"
+num_stats = "0.1.0"
+```
+
+在 `src/main.ya` 里导入并使用：
+
+```ya
+use text_tools
+use num_stats
+
+fn main() {
+    print(text_tools.repeat_text("芽", 2))
+    print(num_stats.average_int([2, 4, 9]))
+}
+```
+
+常用命令与规则：
+
+```bash
+ya fetch              # 预拉取依赖到本地缓存（默认 ~/.ya/cache），拉过后断网也能跑
+ya fetch --offline    # 只用本地路径/本地芽圃目录与缓存，不联网
+ya run                # 自动解析并运行（本地缓存已有依赖时直接离线执行）
+ya pack               # 把当前项目打包成 zip 到 dist/pkg/ 并打印 sha256
+ya pack --index my-nursery  # 把 zip 放入 my-nursery/ 并自动更新其中的 index.json
+```
+
+- 索引与下载地址：只在你配置了 `[registry]`、依赖内联 `{ version = "0.1.0", registry = "..." }` 或环境变量 `YA_REGISTRY` 时才访问网络，保持「可预测、不隐式联网」；版本号目前仅支持精确匹配（语义化版本范围留待后续）。
+- 发布自己的包：运行 `ya pack --index my-nursery`，把 `my-nursery/` 里的 `index.json` 和 `.zip` 一起放到任意静态服务器（如 GitHub Pages）即可供他人按版本拉取。
+- 依赖包源码约定：`src/<包名>.ya` 对应 `use 包名`，`src/extra.ya` 对应 `use 包名.extra`。
 
 ## 在线演练场（免安装）
 
@@ -89,7 +128,8 @@ ya-lang/
 │   ├── js.py             # JavaScript 后端与浏览器 HTML 发布物（v0.5）
 │   ├── project.py        # ya.toml 项目配置、ya new 与依赖解析（v0.5）
 │   ├── playground.py     # 在线演练场运行接口（v0.6）
-│   └── lsp.py            # 语言服务器（LSP over stdio，v0.7）
+│   ├── lsp.py            # 语言服务器（LSP over stdio，v0.7）
+│   └── registry.py       # 静态芽圃索引拉取与包打包（v0.8）
 ├── tools/                # 文档网站生成器等开发工具
 │   ├── build_site.py     # 生成静态文档网站与在线演练场到 site/
 │   └── playground_page.py # 在线演练场自包含页面模板与内嵌数据
@@ -107,7 +147,9 @@ ya-lang/
 │   ├── test_v05.py       # v0.5 JS 后端、HTML 发布物、项目与依赖测试
 │   ├── test_v06.py       # v0.6 在线演练场运行接口与自包含页面测试
 │   ├── test_v07.py       # v0.7 LSP 端到端协议测试
+│   ├── test_v08.py       # v0.8 静态芽圃拉取、缓存与安全校验测试
 │   └── ya/               # ya test 运行的 .ya 断言测试
+├── nursery/packages/     # 官方在线示例芽圃包源码（text_tools、num_stats，v0.8）
 ├── extension.js          # VS Code 语言服务器客户端（零 npm 依赖，v0.7）
 ├── pyproject.toml        # 打包与 ya 命令入口
 ├── CHANGELOG.md          # 更新日志
@@ -142,6 +184,7 @@ ya-lang/
 | ✅ v0.5 | 成苗 | 能把 `.ya` 编译成浏览器可直接运行的小工具 |
 | ✅ v0.6 | 试种 | 浏览器在线演练场免安装直接运行，GitHub Pages 自动发布 |
 | ✅ v0.7 | 分枝 | `ya lsp` 语言服务器与 VS Code 智能提示（诊断、悬停、补全、跳转） |
+| ✅ v0.8 | 连枝 | 简化版静态芽圃：`ya fetch` 远程拉取与离线缓存、`ya pack` 打包发布、官方 Pages 芽圃 |
 | v1.0 | 立枝 | 语言规范冻结，10 位以上真实用户 |
 | v2.0 | 成树 | 有真实项目用它写成并持续维护 |
 

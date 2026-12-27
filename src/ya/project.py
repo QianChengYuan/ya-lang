@@ -9,13 +9,18 @@
     entry = "src/main.ya"
 
     [dependencies]
-    tools = "0.1.0"                    # 从本地芽圃目录查找
+    tools = "0.1.0"                    # 本地芽圃目录 / 本地缓存 / 静态芽圃索引查找
     utils = { path = "../utils" }      # 使用本地路径
+
+    [registry]
+    url = "https://qianchengyuan.github.io/ya-lang/nursery/index.json"
 
 依赖查找规则（原型阶段）：
 - `{ path = "..." }`：相对于当前项目根目录解析，必须包含合法的 `ya.toml`；
-- `"版本号"`：在芽圃目录中查找，路径为 `$YA_NURSERY/<包名>/<版本>/`，
-  未设置环境变量 `YA_NURSERY` 时默认为 `~/.ya/nursery/`；
+- `"版本号"`：依次在本地芽圃目录（`$YA_NURSERY`，默认 `~/.ya/nursery/`）、
+  本地远程缓存（`$YA_CACHE`，默认 `~/.ya/cache`）查找；配置了静态芽圃索引
+  （依赖内联 `registry`、`[registry].url` 或环境变量 `YA_REGISTRY`）且仍未找到时，
+  从该 `index.json` 下载 zip 包校验后写入缓存；未配置索引时保持完全离线；
 - 版本号只做精确匹配，暂不支持语义化版本范围。
 """
 
@@ -73,6 +78,7 @@ class Project:
     entry: Path
     dependencies: dict[str, Dependency] = field(default_factory=dict)
     toml_path: Path | None = None
+    registry: str | None = None
 
 
 @dataclass
@@ -160,31 +166,38 @@ def _parse_package_meta(path: Path, base: Path | None = None) -> PackageMeta:
     return PackageMeta(name, display, version, entry)
 
 
-def _parse_dependency_spec(shown: str, name: str, spec: object) -> tuple[str, str | None, str | None]:
-    """返回 (声明版本, 本地路径, 芽圃版本)。"""
+def _parse_dependency_spec(shown: str, name: str, spec: object) -> tuple[str, str | None, str | None, str | None]:
+    """返回 (声明版本, 本地路径, 芽圃版本, 内联芽圃索引 URL)。"""
     if isinstance(spec, str):
         if not spec.strip():
             raise ProjectError("E0003", f"{shown} 里依赖「{name}」的版本号是空的",
                                f'写成 {name} = "0.1.0"，或用 {name} = {{ path = "../{name}" }}。')
-        return (spec, None, spec)
+        return (spec, None, spec, None)
     if isinstance(spec, dict):
         path = spec.get("path")
         version = spec.get("version")
+        registry = spec.get("registry")
         if path is not None and not isinstance(path, str):
             raise ProjectError("E0003", f"{shown} 里依赖「{name}」的 path 必须是文本",
                                f'写成 {name} = {{ path = "../{name}" }}。')
         if version is not None and not isinstance(version, str):
             raise ProjectError("E0003", f"{shown} 里依赖「{name}」的 version 必须是文本",
                                f'写成 {name} = {{ version = "0.1.0" }}。')
-        unknown = set(spec) - {"path", "version"}
+        if registry is not None and (not isinstance(registry, str) or not registry.strip()):
+            raise ProjectError("E0003", f"{shown} 里依赖「{name}」的 registry 必须是非空文本",
+                               f'写成 {name} = {{ version = "0.1.0", registry = "https://.../index.json" }}。')
+        unknown = set(spec) - {"path", "version", "registry"}
         if unknown:
             keys = "、".join(sorted(unknown))
             raise ProjectError("E0003", f"{shown} 里依赖「{name}」有不认识的字段：{keys}",
-                               f'依赖只支持 path 与 version，例如 {name} = {{ path = "../{name}" }}。')
+                               f'依赖只支持 path、version 与 registry，例如 {name} = {{ version = "0.1.0" }}。')
         if path is not None:
-            return (version or "", path, None)
+            if registry is not None:
+                raise ProjectError("E0003", f"{shown} 里依赖「{name}」同时写了 path 与 registry",
+                                   "本地路径依赖用 { path = ... }，芽圃版本依赖用 { version = ..., registry = ... }，二选一。")
+            return (version or "", path, None, None)
         if version is not None:
-            return (version, None, version)
+            return (version, None, version, registry)
     raise ProjectError(
         "E0003", f"{shown} 里依赖「{name}」的写法不正确",
         f'写成 {name} = "0.1.0"，或 {name} = {{ path = "../{name}" }}，或 {name} = {{ version = "0.1.0" }}。',
@@ -198,8 +211,10 @@ def _nursery_dir() -> Path:
     return Path.home() / ".ya" / "nursery"
 
 
-def _resolve_dependency(project_root: Path, name: str, spec: object) -> Dependency:
-    declared, path_text, nursery_version = _parse_dependency_spec("ya.toml", name, spec)
+def _resolve_dependency(project_root: Path, name: str, spec: object,
+                        project_registry: str | None = None,
+                        offline: bool = False) -> Dependency:
+    declared, path_text, nursery_version, inline_registry = _parse_dependency_spec("ya.toml", name, spec)
     if path_text is not None:
         root = (project_root / path_text).resolve()
         toml_path = root / "ya.toml"
@@ -238,14 +253,34 @@ def _resolve_dependency(project_root: Path, name: str, spec: object) -> Dependen
             return Dependency(name, meta.version, cand.resolve(), "nursery", declared)
     shown_nursery = _show(nursery.resolve(), Path.cwd()) if nursery.is_relative_to(Path.cwd()) else str(nursery)
     version = nursery_version or declared
+
+    from . import registry as reg
+    index_text = (inline_registry or project_registry or os.environ.get("YA_REGISTRY", "")).strip()
+    if index_text:
+        try:
+            normalized_index = reg._normalize_index_url(index_text)
+        except Exception:
+            normalized_index = index_text
+        # 先查来源匹配的本地远程缓存（离线模式也查缓存，只是不联网下载）
+        cached = reg.try_cached(name, version, normalized_index)
+        if cached is not None:
+            return Dependency(name, version, cached, "cache", declared)
+        if not offline:
+            try:
+                fetched = reg.fetch_package(normalized_index, name, version)
+                return Dependency(name, version, fetched, "remote", declared)
+            except reg.RegistryError as exc:
+                raise ProjectError("E0004", exc.message, exc.hint) from exc
+
+    extra_hint = "；也可配置 [registry] url = \"...\" 从静态芽圃索引拉取（或用 ya fetch 预拉取）" if not index_text else "；若希望不联网，可去掉 [registry] 或运行 ya fetch --offline 检查本地缓存"
     raise ProjectError(
         "E0004", f"在芽圃目录 {shown_nursery} 里找不到依赖「{name}」的版本 {version}",
         f"把包放到 {nursery / name / version}（含 ya.toml），或在 ya.toml 里改用 "
-        f'{name} = {{ path = "../{name}" }} 指向本地包。',
+        f'{name} = {{ path = "../{name}" }} 指向本地包{extra_hint}。',
     )
 
 
-def load_project(root: Path) -> Project:
+def load_project(root: Path, offline: bool = False) -> Project:
     root = root.resolve()
     toml_path = root / "ya.toml"
     if not toml_path.is_file():
@@ -263,6 +298,16 @@ def load_project(root: Path) -> Project:
             "E0003", "ya.toml 里的 [dependencies] 必须是一张表",
             '写成 [dependencies]，每行写 依赖名 = "0.1.0" 或 依赖名 = { path = "../依赖名" }。',
         )
+    registry_cfg = data.get("registry")
+    project_registry: str | None = None
+    if registry_cfg is not None:
+        if not isinstance(registry_cfg, dict) or not isinstance(registry_cfg.get("url"), str):
+            raise ProjectError(
+                "E0003", "ya.toml 里的 [registry] 需要写 url 字段",
+                '写成 [registry]，下一行写 url = "https://.../index.json"。',
+            )
+        project_registry = registry_cfg["url"]
+
     deps: dict[str, Dependency] = {}
     for name, spec in raw_deps.items():
         if not isinstance(name, str) or not _valid_name(name):
@@ -270,19 +315,19 @@ def load_project(root: Path) -> Project:
                 "E0003", f"ya.toml 里的依赖名「{name}」不合法",
                 "依赖名用英文字母开头，只包含字母、数字、下划线或连字符，并与对方包的 name 一致。",
             )
-        deps[name] = _resolve_dependency(root, name, spec)
+        deps[name] = _resolve_dependency(root, name, spec, project_registry, offline=offline)
     entry = (root / meta.entry).resolve()
-    return Project(root, meta.name, meta.display, meta.version, entry, deps, toml_path)
+    return Project(root, meta.name, meta.display, meta.version, entry, deps, toml_path, project_registry)
 
 
-def find_project(start: Path | None = None) -> Project | None:
+def find_project(start: Path | None = None, offline: bool = False) -> Project | None:
     """从 start（默认当前目录）向上查找最近的 ya.toml；找不到返回 None。"""
     current = (start or Path.cwd()).resolve()
     if current.is_file():
         current = current.parent
     while True:
         if (current / "ya.toml").is_file():
-            return load_project(current)
+            return load_project(current, offline=offline)
         parent = current.parent
         if parent == current:
             return None

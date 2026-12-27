@@ -2,6 +2,23 @@
 
 本文件只记录「每个版本做了什么」，格式参照 Keep a Changelog 的简化版。
 
+## v0.8 —— 连枝（2026-12-27）
+
+**目标**：落地通往 v1.0 所需的「简化版芽圃」——按精确版本从静态索引拉取远程依赖、本地缓存离线复用、一键打包发布，不需要自建包仓库服务器。
+
+新增：
+
+- 静态芽圃支持（`src/ya/registry.py`，零第三方依赖）：采用纯静态 `index.json`（记录 `packages.<包名>.<版本>.url` 与 `sha256`）+ zip 压缩包（根目录含 `ya.toml` 与 `src/*.ya`），zip `url` 支持相对路径（相对于 `index.json` 地址拼接），可直接托管在 GitHub Pages 等静态服务器上
+- 远程依赖解析与缓存（`src/ya/project.py`）：
+  - 索引地址来源优先级：依赖内联 `registry` 字段 > 项目 `[registry].url` > 环境变量 `YA_REGISTRY`；未配置索引时保持完全离线（不隐式联网），保留原有本地芽圃目录行为与报错文案
+  - 查找顺序：本地 `path` 路径依赖 → 本地芽圃目录（`YA_NURSERY`）→ 来源匹配的本地远程缓存（`$YA_CACHE`，默认 `~/.ya/cache/<包名>/<版本>/`，附 `.ya_origin` 来源标记按索引隔离）→ 从配置的索引下载 zip 并写入缓存
+  - 安全与校验：sha256 一致性校验（若索引提供）、解压防 Zip Slip 路径穿越（拒绝 `..`、绝对路径、盘符路径）、先临时目录解压并校验包内 `ya.toml` 的包名与版本一致后再移入正式缓存；错误统一以 `E0004` 中文报错给出原因与可用版本提示
+- 新命令行命令：
+  - `ya fetch [--offline]`：显式解析并预拉取项目依赖到本地缓存（`--offline` 只使用本地目录与缓存，不联网）
+  - `ya pack [--index 目录] [-o 输出目录]`：把当前项目打包为 `dist/pkg/<name>-<version>.zip` 并打印 SHA256；传入 `--index` 时自动把 zip 复制到目标静态芽圃目录并合并更新其中的 `index.json`
+- 官方在线示例芽圃：仓库新增 `nursery/packages/`（`text_tools` 与 `num_stats` 两个文本格式源码示例包），`tools/build_site.py` 构建网站时自动打包 zip、生成 `index.json` 与说明页 `site/nursery/index.html`，随 GitHub Pages 发布到 `https://qianchengyuan.github.io/ya-lang/nursery/`
+- 测试与文档：新增 `tests/test_v08.py`（本地 HTTP 服务端到端测试远程下载、关服后离线缓存命中复用、sha256 篡改、包名不符、Zip Slip 路径穿越拒绝、未配置 registry 保持离线、`ya pack --index` 与官方芽圃产物使用）；`README`、`SPEC`、`ERRORS`、`PLAN`、`FUTURE` 同步更新；版本号升至 `0.8.0`
+
 ## v0.7.1 —— 扩展调试与安装体验修补（2026-12-27）
 
 - `extension.js` 被直接 `node extension.js` 误运行时，不再抛出 `Cannot find module 'vscode'` 堆栈，改为打印中文说明与三种正确启动方式并以退出码 0 结束

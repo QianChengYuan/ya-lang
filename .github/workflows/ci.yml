@@ -32,7 +32,7 @@ jobs:
             ya check "$f"
           done
       - name: 格式检查
-        run: ya fmt --check examples stdlib tests/ya
+        run: ya fmt --check examples stdlib tests/ya nursery
       - name: 标准库断言测试
         run: ya test
       - name: 构建网页小工具

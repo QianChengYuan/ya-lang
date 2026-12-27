@@ -1,0 +1,6 @@
+use text_tools
+
+fn main() {
+    print("text_tools 示例包：")
+    print(text_tools.repeat_text("芽", 3))
+}

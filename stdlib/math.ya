@@ -1,12 +1,89 @@
-# stdlib/math.ya —— 数学标准库（规划清单）
-#
-# 状态：占位。函数签名在 v0.2 实现标准库前定稿。
-#
-# 规划函数：
-#   pub fn abs(x: Int) -> Int
-#   pub fn abs_float(x: Float) -> Float
-#   pub fn floor(x: Float) -> Int        向下取整
-#   pub fn ceil(x: Float) -> Int         向上取整
-#   pub fn sqrt(x: Float) -> Result<Float, String>   负数给出原因
-#   pub fn pow(base: Float, exp: Int) -> Float
-#   pub fn random_int(low: Int, high: Int) -> Int    闭区间
+# stdlib/math.ya —— 常用数学计算
+
+pub fn abs(x: Int) -> Int {
+    if x < 0 { -x } else { x }
+}
+
+pub fn abs_float(x: Float) -> Float {
+    if x < 0.0 { -x } else { x }
+}
+
+pub fn min_int(a: Int, b: Int) -> Int {
+    if a <= b { a } else { b }
+}
+
+pub fn max_int(a: Int, b: Int) -> Int {
+    if a >= b { a } else { b }
+}
+
+pub fn clamp_int(x: Int, low: Int, high: Int) -> Result<Int, String> {
+    if low > high {
+        Err("下限不能大于上限")
+    } else {
+        if x < low {
+            Ok(low)
+        } else {
+            if x > high {
+                Ok(high)
+            } else {
+                Ok(x)
+            }
+        }
+    }
+}
+
+pub fn floor(x: Float) -> Int {
+    let i = x.to_int()
+    if x < 0.0 and x != i.to_float() { i - 1 } else { i }
+}
+
+pub fn ceil(x: Float) -> Int {
+    let i = x.to_int()
+    if x > 0.0 and x != i.to_float() { i + 1 } else { i }
+}
+
+pub fn pow(base: Float, exp: Int) -> Float {
+    var result = 1.0
+    var i = 0
+    if exp >= 0 {
+        while i < exp {
+            result = result * base
+            i = i + 1
+        }
+    } else {
+        while i < -exp {
+            result = result / base
+            i = i + 1
+        }
+    }
+    result
+}
+
+# 牛顿迭代求平方根；负数返回 Err
+pub fn sqrt(x: Float) -> Result<Float, String> {
+    if x < 0.0 {
+        Err("负数没有实数平方根")
+    } else {
+        if x == 0.0 {
+            Ok(0.0)
+        } else {
+            var guess = x
+            var i = 0
+            while i < 60 {
+                guess = (guess + x / guess) / 2.0
+                i = i + 1
+            }
+            Ok(guess)
+        }
+    }
+}
+
+# 闭区间 [low, high] 内的随机整数
+pub fn random_int(low: Int, high: Int) -> Result<Int, String> {
+    if low > high {
+        Err("起点不能大于终点")
+    } else {
+        let span = high - low + 1
+        Ok(low + (random() * span.to_float()).to_int())
+    }
+}

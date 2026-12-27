@@ -35,10 +35,10 @@ fn word_at(words: List<Word>, index: Int) -> Option<Word> {
 
 # 加一个新单词；重名时返回 Err 说明原因
 fn add_word(words: List<Word>, name: String, meaning: String) -> Result<List<Word>, String> {
-    if name == "" {
+    if name == ""{
         Err("单词不能为空")
     } else {
-        if meaning == "" {
+        if meaning == ""{
             Err("释义不能为空")
         } else {
             match find_word(words, name) {
@@ -209,22 +209,22 @@ fn main() {
     while true {
         menu()
         let choice = input()
-        if choice == "1" {
+        if choice == "1"{
             words = practice(words)
         } else {
-            if choice == "2" {
+            if choice == "2"{
                 show_one(words)
             } else {
-                if choice == "3" {
+                if choice == "3"{
                     words = add_flow(words)
                 } else {
-                    if choice == "4" {
+                    if choice == "4"{
                         words = remove_flow(words)
                     } else {
-                        if choice == "5" {
+                        if choice == "5"{
                             show_stats(words)
                         } else {
-                            if choice == "0" {
+                            if choice == "0"{
                                 print("再见，下次继续发芽！")
                                 return
                             } else {

@@ -19,8 +19,10 @@ v0.2 新增：
 
 from __future__ import annotations
 
+import random
 import sys
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Optional, TextIO
 
 from . import nodes as N
@@ -380,10 +382,10 @@ class _Interpreter:
         raise AssertionError(op)
 
     def _eval_call(self, node: N.Call) -> Any:
-        return self._eval_invocation(node.sym, node.name, node.args, node.span)
+        return self._eval_invocation(node.sym, node.name, node.args, node.span, node)
 
     def _eval_invocation(self, sym: Sym, name: str,
-                         args: list[N.Node], span: Span) -> Any:
+                         args: list[N.Node], span: Span, node: Any = None) -> Any:
         values = [self._eval_expr(a) for a in args]
         if sym.kind == "builtin":
             if sym.name == "print":
@@ -394,20 +396,105 @@ class _Interpreter:
                 line = self.inp.readline()
                 if line == "":
                     self.fault("E0704", "程序在等待输入，但输入已经结束了", span,
-                               "确认运行时提供了足够的输入，或者用重定向把输入文件传给 ya run。")
+                               "确认运行时提供了足够的输入，或者用重定向把输入文件传给 ya run。", node)
                 return line.rstrip("\r\n")
+            if sym.name == "read_file":
+                path = Path(values[0])
+                try:
+                    if not path.is_file():
+                        return EnumValue("Result", "Err", (f"找不到文件：{values[0]}",))
+                    return EnumValue("Result", "Ok", (path.read_text(encoding="utf-8"),))
+                except (OSError, UnicodeDecodeError) as exc:
+                    return EnumValue("Result", "Err", (f"读文件失败：{exc}",))
+            if sym.name == "write_file":
+                path = Path(values[0])
+                try:
+                    path.write_text(values[1], encoding="utf-8")
+                    return EnumValue("Result", "Ok", (True,))
+                except OSError as exc:
+                    return EnumValue("Result", "Err", (f"写文件失败：{exc}",))
+            if sym.name == "random":
+                return random.random()
+            if sym.name == "abort":
+                self.fault("E0706", f"断言失败：{values[0]}", span,
+                           "检查断言条件或输入数据；assert_* 失败说明程序没有满足预期。", node)
             raise AssertionError(sym.name)
         if sym.kind == "ctor":
             type_name = sym.owner.name if sym.owner is not None else sym.ty
             return EnumValue(type_name, name, tuple(values))
         return self._call(sym, values, span)
 
+    def _eval_string_method(self, recv: str, name: str, node: N.MethodCall) -> Any:
+        span = node.name_span
+        args = [self._eval_expr(a) for a in node.args]
+
+        def index_error(idx: int, hint: str) -> None:
+            self.fault("E0707",
+                       f"文本下标 {idx} 越界了，文本一共有 {len(recv)} 个字符（下标 0 到 {len(recv) - 1}）",
+                       span, hint, node)
+
+        if name == "len":
+            return len(recv)
+        if name == "to_string":
+            return recv
+        if name == "to_int":
+            text = recv.strip()
+            body = text[1:] if text[:1] in "+-" else text
+            if not body.isdigit() or not body.isascii():
+                self.fault("E0703", f"没法把文本「{recv}」转成整数 Int", span,
+                           '确认文本里写的是一个整数，例如 "42".to_int()；带小数点或字母都转不了。', node)
+            value = int(text)
+            if value < INT_MIN or value > INT_MAX:
+                self.fault("E0703", f"文本「{recv}」超出了 Int 的范围", span,
+                           "Int 是 64 位有符号整数，换一个小一点的数。", node)
+            return value
+        if name == "to_float":
+            try:
+                return float(recv.strip())
+            except ValueError:
+                self.fault("E0703", f"没法把文本「{recv}」转成小数 Float", span,
+                           '确认文本里写的是一个数，例如 "3.14".to_float()；空文本和带字母的文本都转不了。',
+                           node)
+        if name == "at":
+            idx = args[0]
+            if idx < 0 or idx >= len(recv):
+                index_error(idx, "检查下标范围，或用 len() 先确认文本长度。")
+            return recv[idx]
+        if name == "slice":
+            start, end = args
+            if start < 0 or end > len(recv) or start > end:
+                self.fault("E0707", f"文本截取范围 {start}..{end} 超出了长度 {len(recv)} 的文本",
+                           span, "确保 0 <= 起点 <= 终点 <= 文本.len()。", node)
+            return recv[start:end]
+        if name == "find":
+            pos = recv.find(args[0])
+            return EnumValue("Option", "None") if pos < 0 else EnumValue("Option", "Some", (pos,))
+        if name == "contains":
+            return args[0] in recv
+        if name == "starts_with":
+            return recv.startswith(args[0])
+        if name == "ends_with":
+            return recv.endswith(args[0])
+        if name == "replace":
+            return recv.replace(args[0], args[1])
+        if name == "split":
+            sep = args[0]
+            if sep == "":
+                self.fault("E0707", "切分文本时分隔符不能是空文本", span,
+                           '写一个非空分隔符，例如 "a,b".split(",")。', node)
+            return recv.split(sep)
+        if name == "trim":
+            return recv.strip()
+        raise AssertionError(name)
+
     def _eval_method(self, node: N.MethodCall) -> Any:
         if getattr(node, "sym", None) is not None:
-            return self._eval_invocation(node.sym, node.name, node.args, node.span)
+            return self._eval_invocation(node.sym, node.name, node.args, node.span, node)
         recv = self._eval_expr(node.receiver)
         name = node.name
         span = node.name_span
+        if isinstance(recv, str):
+            return self._eval_string_method(recv, name, node)
         if isinstance(recv, list):
             if name == "len":
                 return len(recv)
@@ -429,30 +516,11 @@ class _Interpreter:
         if name == "to_float":
             if isinstance(recv, int):
                 return float(recv)
-            # String → Float
-            text = recv.strip()
-            try:
-                return float(text)
-            except ValueError:
-                self.fault("E0703", f"没法把文本「{recv}」转成小数 Float", span,
-                           '确认文本里写的是一个数，例如 "3.14".to_float()；空文本和带字母的文本都转不了。',
-                           node)
+            raise AssertionError(name)
         if name == "to_int":
             if isinstance(recv, float):
                 return int(recv)  # 向 0 截断
-            text = recv.strip()
-            body = text[1:] if text[:1] in "+-" else text
-            if not body.isdigit() or not body.isascii():
-                self.fault("E0703", f"没法把文本「{recv}」转成整数 Int", span,
-                           '确认文本里写的是一个整数，例如 "42".to_int()；带小数点或字母都转不了。',
-                           node)
-            value = int(text)
-            if value < INT_MIN or value > INT_MAX:
-                self.fault("E0703", f"文本「{recv}」超出了 Int 的范围", span,
-                           "Int 是 64 位有符号整数，换一个小一点的数。", node)
-            return value
-        if name == "len":
-            return len(recv)
+            raise AssertionError(name)
         raise AssertionError(name)
 
 

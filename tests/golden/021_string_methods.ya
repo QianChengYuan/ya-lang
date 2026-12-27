@@ -1,0 +1,15 @@
+# 021_string_methods.ya —— 文本内建方法
+fn main() {
+    let s = "  你好,世界,小芽  "
+    print(s.trim())
+    print(s.at(2))
+    print(s.slice(2, 4))
+    print(s.contains("世界"))
+    print(s.starts_with("你好"))
+    print(s.replace("世界", "芽"))
+    print(s.split(","))
+    match s.find("世界") {
+        Some(i) => print("位置 {i}")
+        None => print("没有")
+    }
+}

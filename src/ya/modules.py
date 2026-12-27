@@ -142,7 +142,13 @@ class Session:
         for item in program.items:
             if not isinstance(item, N.UseDecl):
                 continue
-            target = path.parent.joinpath(*item.path).with_suffix(".ya")
+            candidates = [path.parent.joinpath(*item.path).with_suffix(".ya"),
+                          Path.cwd().joinpath(*item.path).with_suffix(".ya"),
+                          Path(__file__).resolve().parents[2].joinpath(*item.path).with_suffix(".ya")]
+            entry = getattr(self, "entry", None)
+            if entry is not None:
+                candidates.append(entry.path.parent.joinpath(*item.path).with_suffix(".ya"))
+            target = next((c for c in candidates if c.is_file()), candidates[0])
             use_alias = item.path[-1]
             if use_alias in module.imports:
                 first = next(
@@ -157,7 +163,7 @@ class Session:
             if not target.is_file():
                 self._fail("E0601", f"找不到要导入的模块「{'.'.join(item.path)}」",
                            item.path_span,
-                           f"在当前文件所在目录下补上 {Path(*item.path).with_suffix('.ya')} 这个文件，或检查 use 的路径。")
+                           f"在当前文件所在目录或工作目录下补上 {Path(*item.path).with_suffix('.ya')} 这个文件，或检查 use 的路径。")
             try:
                 imported = self._load(target.resolve(), use_alias, next_stack)
             except CompileError as err:

@@ -1,0 +1,139 @@
+# tests/ya/stdlib_test.ya —— 标准库六个模块的断言测试
+# 运行：ya test 或 ya run tests/ya/stdlib_test.ya
+
+use stdlib.text
+use stdlib.math
+use stdlib.list
+use stdlib.map
+use stdlib.io
+use stdlib.test
+
+fn test_text() {
+    test.assert_eq_int(text.len("你好世界"), 4, "text.len")
+    test.assert_eq_string(text.concat("你", "好"), "你好", "text.concat")
+    test.assert_eq_string(text.at("你好", 1), "好", "text.at")
+    test.assert_eq_string(text.slice("你好世界", 1, 3), "好世", "text.slice")
+    test.assert_true(text.contains("你好世界", "好世"), "text.contains")
+    test.assert_true(text.starts_with("你好世界", "你好"), "text.starts_with")
+    test.assert_true(text.ends_with("你好世界", "世界"), "text.ends_with")
+    test.assert_eq_string(text.trim("  你好  "), "你好", "text.trim")
+    test.assert_eq_string(text.replace("a-b-c", "-", "/"), "a/b/c", "text.replace")
+    match text.find("你好世界", "世界") {
+        Some(i) => test.assert_eq_int(i, 2, "text.find")
+        None => test.fail("text.find 应该找到「世界」")
+    }
+    test.assert_true(text.is_digits("12345"), "text.is_digits 真")
+    test.assert_false(text.is_digits("12a"), "text.is_digits 假")
+
+    match text.to_int("  -42  ") {
+        Ok(n) => test.assert_eq_int(n, -42, "text.to_int")
+        Err(reason) => test.fail("text.to_int 不该失败：{reason}")
+    }
+    match text.to_int("12a") {
+        Ok(_) => test.fail("text.to_int 应该拒绝 12a")
+        Err(_) => print("text.to_int 正确拒绝了非法输入")
+    }
+    match text.to_float("3.14") {
+        Ok(x) => test.assert_eq_string(x.to_string(), "3.14", "text.to_float")
+        Err(reason) => test.fail("text.to_float 不该失败：{reason}")
+    }
+    let parts = text.split("苹果,香蕉,梨", ",")
+    test.assert_eq_int(parts.len(), 3, "text.split 长度")
+    test.assert_eq_string(text.join(parts, "｜"), "苹果｜香蕉｜梨", "text.join")
+}
+
+fn test_math() {
+    test.assert_eq_int(math.abs(-7), 7, "math.abs")
+    test.assert_eq_int(math.min_int(3, 9), 3, "math.min_int")
+    test.assert_eq_int(math.max_int(3, 9), 9, "math.max_int")
+    test.assert_eq_int(math.floor(-2.3), -3, "math.floor 负")
+    test.assert_eq_int(math.ceil(2.3), 3, "math.ceil 正")
+    test.assert_eq_string(math.pow(2.0, 10).to_string(), "1024.0", "math.pow")
+    match math.sqrt(9.0) {
+        Ok(x) => test.assert_eq_string(x.to_string(), "3.0", "math.sqrt")
+        Err(reason) => test.fail("math.sqrt 不该失败：{reason}")
+    }
+    match math.sqrt(-1.0) {
+        Ok(_) => test.fail("math.sqrt 应该拒绝负数")
+        Err(_) => print("math.sqrt 正确拒绝了负数")
+    }
+    match math.clamp_int(20, 0, 10) {
+        Ok(v) => test.assert_eq_int(v, 10, "math.clamp_int")
+        Err(reason) => test.fail("math.clamp_int 不该失败：{reason}")
+    }
+    match math.random_int(1, 6) {
+        Ok(v) => test.assert_true(v >= 1 and v <= 6, "math.random_int 范围")
+        Err(reason) => test.fail("math.random_int 不该失败：{reason}")
+    }
+}
+
+fn test_list() {
+    let xs = [4, 1, 7, 1]
+    test.assert_eq_int(list.sum_int(xs), 13, "list.sum_int")
+    test.assert_eq_int(list.reverse_int(xs).get(0), 1, "list.reverse_int")
+    test.assert_true(list.contains_int(xs, 7), "list.contains_int 真")
+    test.assert_false(list.contains_int(xs, 99), "list.contains_int 假")
+    match list.max_int(xs) {
+        Some(v) => test.assert_eq_int(v, 7, "list.max_int")
+        None => test.fail("list.max_int 不该是 None")
+    }
+    match list.min_int(xs) {
+        Some(v) => test.assert_eq_int(v, 1, "list.min_int")
+        None => test.fail("list.min_int 不该是 None")
+    }
+    match list.find_int(xs, 7) {
+        Some(i) => test.assert_eq_int(i, 2, "list.find_int")
+        None => test.fail("list.find_int 不该是 None")
+    }
+    match list.remove_at_int(xs, 1) {
+        Ok(ys) => {
+            test.assert_eq_int(ys.len(), 3, "list.remove_at_int 长度")
+            test.assert_eq_int(ys.get(1), 7, "list.remove_at_int 内容")
+        }
+        Err(reason) => test.fail("list.remove_at_int 不该失败：{reason}")
+    }
+    test.assert_eq_string(list.join_strings(["甲", "乙"], "+"), "甲+乙", "list.join_strings")
+}
+
+fn test_map() {
+    let m0 = map.new()
+    let m1 = map.insert(m0, "苹果", 5)
+    let m2 = map.insert(m1, "香蕉", 3)
+    let m3 = map.insert(m2, "苹果", 8)
+    test.assert_eq_int(map.len(m3), 2, "map.len")
+    test.assert_true(map.contains(m3, "苹果"), "map.contains")
+    match map.get(m3, "苹果") {
+        Some(v) => test.assert_eq_int(v, 8, "map.get 覆盖")
+        None => test.fail("map.get 不该是 None")
+    }
+    let m4 = map.remove(m3, "香蕉")
+    test.assert_eq_int(map.len(m4), 1, "map.remove")
+    test.assert_eq_int(map.len(m0), 0, "map.insert 不修改原映射")
+    let ks = map.keys(m4)
+    test.assert_eq_string(ks.get(0), "苹果", "map.keys")
+}
+
+fn test_io() {
+    let path = "tests/ya/.tmp_io_test.txt"
+    match io.write_text(path, "芽语言文件读写\n") {
+        Ok(ok) => test.assert_true(ok, "io.write_text")
+        Err(reason) => test.fail("io.write_text 不该失败：{reason}")
+    }
+    match io.read_text(path) {
+        Ok(content) => test.assert_eq_string(content.trim(), "芽语言文件读写", "io.read_text")
+        Err(reason) => test.fail("io.read_text 不该失败：{reason}")
+    }
+    match io.read_text("tests/ya/no_such_file.txt") {
+        Ok(_) => test.fail("io.read_text 应该返回 Err")
+        Err(_) => print("io.read_text 正确返回 Err")
+    }
+}
+
+fn main() {
+    test_text()
+    test_math()
+    test_list()
+    test_map()
+    test_io()
+    print("标准库六个模块全部测试通过！")
+}

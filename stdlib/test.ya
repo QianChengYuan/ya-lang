@@ -1,0 +1,36 @@
+# stdlib/test.ya —— 给自己的 .ya 程序写断言
+# 断言失败会触发运行时错误 E0706，显示中文原因。
+
+pub fn fail(message: String) -> Never {
+    abort(message)
+}
+
+pub fn assert_true(cond: Bool, message: String) {
+    if not cond {
+        abort(message)
+    }
+}
+
+pub fn assert_false(cond: Bool, message: String) {
+    if cond {
+        abort(message)
+    }
+}
+
+pub fn assert_eq_int(actual: Int, expected: Int, what: String) {
+    if actual != expected {
+        abort("{what}：期望 {expected}，实际 {actual}")
+    }
+}
+
+pub fn assert_eq_string(actual: String, expected: String, what: String) {
+    if actual != expected {
+        abort("{what}：期望「{expected}」，实际「{actual}」")
+    }
+}
+
+pub fn assert_eq_bool(actual: Bool, expected: Bool, what: String) {
+    if actual != expected {
+        abort("{what}：期望 {expected}，实际 {actual}")
+    }
+}

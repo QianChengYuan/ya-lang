@@ -1,6 +1,6 @@
 # 芽语言（Ya）语言规范 · 草案
 
-**状态**：草案 v0.2（2026-12-27）　**适用版本**：v0.2 抽芽版
+**状态**：草案 v0.3（2026-12-27）　**适用版本**：v0.3 展叶版
 
 > 本规范在 v1.0 之前允许随实现调整；v1.0 时冻结，之后不做破坏性改动。
 > 凡标 ⚠️ 的条目为**待定问题**，实现到对应特性前必须给出结论并回填。
@@ -70,7 +70,7 @@ Some    None    Ok      Err
 | `Int` | 64 位有符号整数；**溢出报运行时错误 E0702**（不回绕，v0.1 已定）。除法与取余向 0 截断，`-7 / 2 == -3`、`-7 % 3 == -1` |
 | `Float` | 64 位双精度浮点；转 `Int` 时向 0 截断；不支持取余 `%` |
 | `Bool` | `true` / `false` |
-| `String` | UTF-8 不可变文本，`len()` **按字符数**计（v0.1 已定）；`+` 只用于文本拼接 |
+| `String` | UTF-8 不可变文本，`len()` **按字符数**计（v0.1 已定）；`+` 只用于文本拼接；v0.3 起支持 `at`、`slice`、`find`、`contains`、`starts_with`、`ends_with`、`replace`、`split`、`trim` |
 
 ### 3.2 复合类型
 
@@ -175,8 +175,9 @@ fn internal() -> Int { 2 }     # 模块私有
 | 比较 | `==` `!=` `<` `<=` `>` `>=` | 结果 `Bool`；比较两边的类型必须一致 |
 | 逻辑 | `and` `or` `not` | 仅用于 `Bool`；**`and`/`or` 短路**（v0.1 已定，Q6）：左边已能决定结果时不再计算右边 |
 | 区间 | `a..=b`、`a..b` | 仅用于 `Int`，出现在 `for` 中；前者含终点，后者不含 |
-| 成员 | `value.method()`、`record.field` | 方法调用与记录字段访问；列表方法 `len/get/push` |
+| 成员 | `value.method()`、`record.field` | 方法调用与记录字段访问；列表方法 `len/get/push`，文本方法 `at/slice/find/contains/starts_with/ends_with/replace/split/trim` |
 | 构造 | `Some(v)`、`None`、`Ok(v)`、`Err(e)`、`Ctor(...)`、`Type(字段: 值, ...)`、`[a, b]` | 枚举、记录与列表构造 |
+| 内建函数 | `print`、`input`、`read_file`、`write_file`、`random`、`abort` | v0.3 起文件读写返回 `Result`，`abort` 触发 E0706 |
 
 - 优先级（从高到低）：成员调用 → 一元 `-` `not` → `*` `/` `%` → `+` `-` → 比较 → `and` → `or`。
 - 注意：`not` 比比较优先，所以要写 `not (a < b)`，直接写 `not a < b` 会把 `not` 作用在整数上并报 E0301。
@@ -207,21 +208,21 @@ fn internal() -> Int { 2 }     # 模块私有
 | Q9 | 方法调用语法 `x.m()` 与模块函数的统一规则 | ✅ `值.方法()` 调方法；导入模块后用 `模块名.名字` 调模块函数/构造器/类型 | v0.2 标准库开发前 |
 | Q10 | 是否允许顶层语句（不在函数内写代码） | ✅ 不允许；顶层只能写 `fn`、`type` 和 `use`，语句要放进函数（报 E0203） | v0.1 语法分析前 |
 
-## 9. v0.2 实现范围
+## 9. v0.3 实现范围
 
 **已实现**：
 
-- v0.1 全部特性：`fn`、参数与返回类型、`let`/`var`、赋值、`if`/`else if`/`else`（语句与表达式两用）、`while`、`for … in a..=b`、`return`、整数/小数/布尔/文本（含 `{表达式}` 插值）字面量、一元 `-` `not`、算术/比较/逻辑运算、`print`、`input()`；内建方法 `Int.to_float/to_string`、`Float.to_int/to_string`、`String.len/to_int/to_float/to_string`、`Bool.to_string`。
-- v0.2 新增：`type` 枚举（`| 分支(字段: 类型)` 与无字段分支）与记录（`{ 字段: 类型 }`）；`match` 表达式与穷尽性/通配/分支类型检查；列表字面量 `[...]`、`List<T>`、`for x in 列表`、`len()/get()/push()`；`Option<T>` / `Result<T, E>` 与 `Some/None/Ok/Err`；记录字段访问；`use a.b` 与 `pub` 模块导入；半开区间 `a..b`；`ya check <文件>`。
+- v0.1～v0.2 全部特性：函数、基础类型、`let`/`var`、分支与循环、`type` 枚举/记录、`match`、列表、`Option`/`Result`、`use`/`pub` 模块、半开区间、`ya run`/`ya check`。
+- v0.3 新增：文本内建方法（`at/slice/find/contains/starts_with/ends_with/replace/split/trim`）；内建函数 `read_file(path) -> Result<String,String>`、`write_file(path, text) -> Result<Bool,String>`、`random() -> Float`、`abort(text) -> Never`；标准库六个模块 `stdlib/{text,math,list,map,io,test}.ya`；`ya fmt`（含 `--check`）与 `ya test`；VS Code TextMate 语法高亮；入门教程与多平台 CI。
 
-**未实现（计划 v0.3 及之后）**：用户自定义泛型函数与约束、`Map`、`?` 提前返回运算符、标准库六个模块的完整实现、`ya fmt` / `ya test` / `ya repl` / `ya new` / `ya build`、函数作为一等公民。
+**未实现（计划 v0.5 及之后）**：内建泛型 `Map<K,V>`、用户自定义泛型函数与约束、一等函数与闭包、`?` 提前返回运算符、`ya repl`、`ya new`/`ya build`、JS 后端、文档网站、语言服务器与包仓库。
 
-**作用域规则**：内层代码块可以 `let` 同名变量遮蔽外层（允许）；同一作用域内重复声明报 E0402；变量不能与函数名、构造器名、内建名（`print`、`input`）重名。循环变量与 `match` 模式绑定在其分支/循环体内可见，结束后不可见。
+**作用域规则**：内层代码块可以 `let` 同名变量遮蔽外层（允许）；同一作用域内重复声明报 E0402；变量不能与函数名、构造器名、内建名重名。循环变量与 `match` 模式绑定在其分支/循环体内可见，结束后不可见。
 
 **类型规则补充**：
 
 - `==` / `!=` 两边类型必须相同；`<` `<=` `>` `>=` 只用于 `Int`、`Float`、`String`（按字符编码顺序比较）；
-- `Float` 不支持 `%`；
-- 方法调用只能写成 `值.方法名()`，不支持把方法当值；
+- `Float` 不支持 `%`；方法调用只能写成 `值.方法名()`，不支持把方法当值；
 - `Int.to_float()` 之外不存在隐式转换；
-- 类型用 canonical 名比较：本模块内写 `Shape`，跨模块写 `text.Shape`，指向同一类型定义的两种写法视为同一类型。
+- 类型用 canonical 名比较：本模块内写 `Shape`，跨模块写 `text.Shape`，指向同一类型定义的两种写法视为同一类型；
+- 模块解析顺序：当前文件所在目录 → 当前工作目录 → 编译器所在项目根目录，全部找不到才报 E0601。

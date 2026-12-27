@@ -2,6 +2,25 @@
 
 本文件只记录「每个版本做了什么」，格式参照 Keep a Changelog 的简化版。
 
+## v0.3 —— 展叶（2026-12-27）
+
+**目标**：用起来趁手。标准库、工具链与上手文档齐备，陌生人照教程半小时能写出并运行第一个程序。
+
+新增：
+
+- 文本内建方法：`at`、`slice`、`find`（返回 `Option<Int>`）、`contains`、`starts_with`、`ends_with`、`replace`、`split`、`trim`；文本下标越界与空分隔符报 E0707
+- 内建函数：`read_file(path) -> Result<String,String>`、`write_file(path, text) -> Result<Bool,String>`、`random() -> Float`、`abort(text) -> Never`（断言失败报 E0706）；内建函数开始做参数类型检查
+- 标准库六个模块全部实现：`stdlib/text.ya`、`math.ya`、`list.ya`、`map.ya`、`io.ya`、`test.ya`（`map` 用记录+列表实现 `IntMap`；通用 `Map<K,V>` 与高阶 `map/filter` 留待后续版本）
+- 模块解析回退当前工作目录与编译器根目录，`use stdlib.text` 在任意目录可用
+- `ya fmt <文件/目录...>`（`--check` 只检查不写回）：4 空格缩进、运算符与标点空格、行尾去空白、连续空行最多一行、LF 换行；不改动字符串与注释；幂等且保持语法树语义
+- `ya test [目录]`：递归发现 `*_test.ya` 并逐个运行，输出中文汇总；新增 `tests/ya/stdlib_test.ya` 覆盖标准库六模块
+- VS Code 语法高亮扩展清单（`package.json`、`language-configuration.json`、`syntaxes/ya.tmLanguage.json`）与多平台 CI（Windows / macOS / Ubuntu × Python 3.11 / 3.12）
+- 入门教程 `docs/GETTING_STARTED.md`（7 个可运行片段全部验证）、黄金用例 021～024、`tests/test_v03.py`、文档同步与版本 0.3.0
+
+已验证：
+
+- `python3 -m unittest discover -s tests -v` 26 项全绿；黄金用例 24 项逐字比对通过
+- `ya fmt --check examples stdlib tests/ya` 全绿；`ya test` 通过 1 / 1；`examples/01`～`07`、`09`～`11` 与全部标准库模块检查通过
 ## v0.2 —— 抽芽（2026-12-27）
 
 **目标**：表达力够用。能用芽语言写出一个约 200 行的交互式命令行小程序（单词本）。

@@ -1,13 +1,101 @@
-# stdlib/list.ya —— 列表标准库（规划清单）
-#
-# 状态：占位。函数签名在 v0.2 实现标准库前定稿。
-#
-# 规划函数：
-#   pub fn len(xs: List<T>) -> Int
-#   pub fn push(xs: List<T>, item: T) -> List<T>     返回追加后的新列表
-#   pub fn remove_at(xs: List<T>, index: Int) -> Result<List<T>, String>
-#   pub fn sort(xs: List<T>) -> List<T>              要求元素可比较
-#   pub fn find(xs: List<T>, item: T) -> Option<Int> 找不到返回 None
-#   pub fn map(xs: List<T>, f: fn(T) -> U) -> List<U>
-#   pub fn filter(xs: List<T>, f: fn(T) -> Bool) -> List<T>
-#   pub fn sum(xs: List<Int>) -> Int
+# stdlib/list.ya —— 列表常用操作
+# 说明：通用 map/filter/sort 需要用户自定义泛型与一等函数，计划在 v1.0 之后；
+# 这里先提供 Int 与 String 列表的常用纯函数。
+
+pub fn sum_int(xs: List<Int>) -> Int {
+    var total = 0
+    for x in xs {
+        total = total + x
+    }
+    total
+}
+
+pub fn max_int(xs: List<Int>) -> Option<Int> {
+    if xs.len() == 0 {
+        None
+    } else {
+        var best = xs.get(0)
+        for i in 1..xs.len() {
+            let x = xs.get(i)
+            if x > best {
+                best = x
+            }
+        }
+        Some(best)
+    }
+}
+
+pub fn min_int(xs: List<Int>) -> Option<Int> {
+    if xs.len() == 0 {
+        None
+    } else {
+        var best = xs.get(0)
+        for i in 1..xs.len() {
+            let x = xs.get(i)
+            if x < best {
+                best = x
+            }
+        }
+        Some(best)
+    }
+}
+
+pub fn contains_int(xs: List<Int>, target: Int) -> Bool {
+    match find_int(xs, target) {
+        Some(_) => true
+        None => false
+    }
+}
+
+pub fn find_int(xs: List<Int>, target: Int) -> Option<Int> {
+    for i in 0..xs.len() {
+        if xs.get(i) == target {
+            return Some(i)
+        }
+    }
+    None
+}
+
+pub fn remove_at_int(xs: List<Int>, index: Int) -> Result<List<Int>, String> {
+    if index < 0 or index >= xs.len() {
+        Err("下标 {index} 越界，列表长度是 {xs.len()}")
+    } else {
+        var kept: List<Int> = []
+        for i in 0..xs.len() {
+            if i != index {
+                kept.push(xs.get(i))
+            }
+        }
+        Ok(kept)
+    }
+}
+
+pub fn reverse_int(xs: List<Int>) -> List<Int> {
+    var out: List<Int> = []
+    var i = xs.len()
+    while i > 0 {
+        i = i - 1
+        out.push(xs.get(i))
+    }
+    out
+}
+
+pub fn contains_string(xs: List<String>, target: String) -> Bool {
+    for x in xs {
+        if x == target {
+            return true
+        }
+    }
+    false
+}
+
+pub fn join_strings(xs: List<String>, sep: String) -> String {
+    var out = ""
+    for i in 0..xs.len() {
+        if i > 0 {
+            out = out + sep
+        }
+        out = out + xs.get(i)
+    }
+    out
+}

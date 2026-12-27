@@ -1,0 +1,5 @@
+# 023_string_index_out_of_range.ya —— 文本下标越界
+fn main() {
+    let s = "你好"
+    print(s.at(2))
+}

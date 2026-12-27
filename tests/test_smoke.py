@@ -35,7 +35,7 @@ class CliSmokeTest(unittest.TestCase):
     def test_version(self) -> None:
         result = _run("--version")
         self.assertEqual(result.returncode, 0)
-        self.assertIn("ya 0.2.0", result.stdout)
+        self.assertIn("ya 0.3.0", result.stdout)
 
     def test_help(self) -> None:
         result = _run("--help")
@@ -68,11 +68,21 @@ class CliSmokeTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("错误[E0501]", result.stderr)
 
+    def test_fmt_check(self) -> None:
+        result = _run("fmt", "--check", "examples/01_hello.ya")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("格式已符合规范", result.stdout)
+
+    def test_ya_test(self) -> None:
+        result = _run("test")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("测试通过：1 / 1", result.stdout)
+
     def test_other_commands_are_stubbed(self) -> None:
-        result = _run("fmt")
+        result = _run("build")
         self.assertEqual(result.returncode, 3)
         self.assertIn("尚未实现", result.stderr)
-        self.assertIn("v0.3", result.stderr)
+        self.assertIn("v0.5", result.stderr)
 
     def test_missing_file_is_friendly(self) -> None:
         result = _run("run", "examples/no_such_file.ya")

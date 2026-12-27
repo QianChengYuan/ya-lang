@@ -1,13 +1,74 @@
-# stdlib/map.ya —— 映射标准库（规划清单）
-#
-# 状态：占位。函数签名在 v0.2 实现标准库前定稿。
-#
-# 规划函数：
-#   pub fn new() -> Map<K, V>
-#   pub fn insert(m: Map<K, V>, key: K, value: V) -> Map<K, V>
-#   pub fn get(m: Map<K, V>, key: K) -> Option<V>
-#   pub fn remove(m: Map<K, V>, key: K) -> Map<K, V>
-#   pub fn contains(m: Map<K, V>, key: K) -> Bool
-#   pub fn keys(m: Map<K, V>) -> List<K>
-#   pub fn values(m: Map<K, V>) -> List<V>
-#   pub fn len(m: Map<K, V>) -> Int
+# stdlib/map.ya —— 字符串键到整数的映射
+# 说明：内建泛型 Map<K, V> 计划在 v1.0 之后；这里用记录 + 列表实现
+# 一个可直接使用的 IntMap，接口与未来的 Map 保持一致风格。
+
+pub type Entry = { key: String, value: Int }
+pub type IntMap = { entries: List<Entry> }
+
+pub fn new() -> IntMap {
+    IntMap(entries: [])
+}
+
+pub fn len(m: IntMap) -> Int {
+    m.entries.len()
+}
+
+pub fn get(m: IntMap, key: String) -> Option<Int> {
+    for e in m.entries {
+        if e.key == key {
+            return Some(e.value)
+        }
+    }
+    None
+}
+
+pub fn contains(m: IntMap, key: String) -> Bool {
+    match get(m, key) {
+        Some(_) => true
+        None => false
+    }
+}
+
+# 插入或覆盖；返回新映射，不修改传入的映射
+pub fn insert(m: IntMap, key: String, value: Int) -> IntMap {
+    var out: List<Entry> = []
+    var found = false
+    for e in m.entries {
+        if e.key == key {
+            out.push(Entry(key: key, value: value))
+            found = true
+        } else {
+            out.push(e)
+        }
+    }
+    if not found {
+        out.push(Entry(key: key, value: value))
+    }
+    IntMap(entries: out)
+}
+
+pub fn remove(m: IntMap, key: String) -> IntMap {
+    var out: List<Entry> = []
+    for e in m.entries {
+        if e.key != key {
+            out.push(e)
+        }
+    }
+    IntMap(entries: out)
+}
+
+pub fn keys(m: IntMap) -> List<String> {
+    var out: List<String> = []
+    for e in m.entries {
+        out.push(e.key)
+    }
+    out
+}
+
+pub fn values(m: IntMap) -> List<Int> {
+    var out: List<Int> = []
+    for e in m.entries {
+        out.push(e.value)
+    }
+    out
+}

@@ -34,13 +34,26 @@ CN = {
     "Never": "不会返回",
 }
 
-# 内建方法：类型 → {方法名: (参数个数, 返回类型)}
-METHODS: dict[str, dict[str, tuple[int, str]]] = {
-    "Int": {"to_float": (0, "Float"), "to_string": (0, "String")},
-    "Float": {"to_int": (0, "Int"), "to_string": (0, "String")},
-    "String": {"len": (0, "Int"), "to_int": (0, "Int"), "to_float": (0, "Float"),
-               "to_string": (0, "String")},
-    "Bool": {"to_string": (0, "String")},
+# 内建方法：类型 → {方法名: (参数类型列表, 返回类型)}
+METHODS: dict[str, dict[str, tuple[list[str], str]]] = {
+    "Int": {"to_float": ([], "Float"), "to_string": ([], "String")},
+    "Float": {"to_int": ([], "Int"), "to_string": ([], "String")},
+    "String": {
+        "len": ([], "Int"),
+        "to_int": ([], "Int"),
+        "to_float": ([], "Float"),
+        "to_string": ([], "String"),
+        "at": (["Int"], "String"),
+        "slice": (["Int", "Int"], "String"),
+        "find": (["String"], "Option<Int>"),
+        "contains": (["String"], "Bool"),
+        "starts_with": (["String"], "Bool"),
+        "ends_with": (["String"], "Bool"),
+        "replace": (["String", "String"], "String"),
+        "split": (["String"], "List<String>"),
+        "trim": ([], "String"),
+    },
+    "Bool": {"to_string": ([], "String")},
 }
 
 # 列表方法签名：(参数类型列表, 返回类型)，元素类型在 _check_method 中代入
@@ -626,11 +639,17 @@ class _Checker:
             self.fail("E0302", msg, name_span, hint, related)
 
         if sym.kind == "builtin":
-            for arg in args:
-                t = self.type_of(arg)
+            param_types = getattr(sym, "params", [])
+            for i, arg in enumerate(args):
+                want = param_types[i] if i < len(param_types) else None
+                t = self.type_of(arg, expected=want)
                 if t == "Void":
                     self.fail("E0301", f"{name}() 的参数没有产生值，没有东西可以输出", arg.span,
                               "只能把算得出结果的值放进 print，例如变量、数字或文本。")
+                if want is not None and not self.same_type(t, want):
+                    self.fail("E0302",
+                              f"调用 {name} 时第 {i + 1} 个参数应该是 {human(want)}，这里给的却是 {human(t)}",
+                              arg.span, f"把第 {i + 1} 个参数改成 {want}。")
             return sym.ty
 
         if sym.kind == "ctor":
@@ -689,12 +708,16 @@ class _Checker:
             available = "、".join(sorted(table)) if table else "没有可用的方法"
             self.fail("E0308", f"{human(recv)} 上没有名叫 {node.name} 的方法", node.name_span,
                       f"{recv} 上可用的方法有：{available}。")
-        arity, ret = info
-        if len(node.args) != arity:
-            self.fail("E0302", f"方法 {node.name} 需要 {arity} 个参数，这里给了 {len(node.args)} 个",
-                      node.name_span, f"写成 值.{node.name}() 的形式，括号里留空。")
-        for arg in node.args:
-            self.type_of(arg)
+        want_args, ret = info
+        if len(node.args) != len(want_args):
+            self.fail("E0302", f"方法 {node.name} 需要 {len(want_args)} 个参数，这里给了 {len(node.args)} 个",
+                      node.name_span,
+                      f"写成 值.{node.name}({', '.join(['参数'] * len(want_args))}) 的形式。")
+        for arg, want in zip(node.args, want_args):
+            t = self.type_of(arg, expected=want)
+            if not self.same_type(t, want):
+                self.fail("E0301", f"方法 {node.name} 的参数应该是 {human(want)}，这里却是 {human(t)}",
+                          arg.span, f"把参数改成 {want}。")
         return ret
 
     def _check_record_lit(self, node: N.RecordLit) -> str:

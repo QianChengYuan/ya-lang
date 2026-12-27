@@ -1,0 +1,20 @@
+# 022_stdlib_modules.ya —— 标准库六模块
+use stdlib.text
+use stdlib.math
+use stdlib.list
+use stdlib.map
+use stdlib.io
+use stdlib.test
+
+fn main() {
+    test.assert_eq_int(text.len("你好世界"), 4, "text.len")
+    test.assert_eq_string(text.join(["甲", "乙"], "+"), "甲+乙", "text.join")
+    test.assert_eq_int(math.abs(-9), 9, "math.abs")
+    test.assert_eq_int(list.sum_int([1, 2, 3]), 6, "list.sum_int")
+    let m = map.insert(map.new(), "小芽", 3)
+    match map.get(m, "小芽") {
+        Some(v) => test.assert_eq_int(v, 3, "map.get")
+        None => test.fail("map.get 不该是 None")
+    }
+    io.print_line("标准库可用")
+}

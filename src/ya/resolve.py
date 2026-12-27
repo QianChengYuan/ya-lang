@@ -24,9 +24,13 @@ from .modules import TypeInfo
 
 # 顶层函数通过名字调用的内建函数
 BUILTINS: dict[str, dict[str, Any]] = {
-    # name -> {arity: None 表示个数不限, ret: 返回类型}
-    "print": {"arity": None, "ret": "Void"},
-    "input": {"arity": 0, "ret": "String"},
+    # name -> {arity: None 表示个数不限, ret: 返回类型, params: 参数类型}
+    "print": {"arity": None, "ret": "Void", "params": []},
+    "input": {"arity": 0, "ret": "String", "params": []},
+    "read_file": {"arity": 1, "ret": "Result<String,String>", "params": ["String"]},
+    "write_file": {"arity": 2, "ret": "Result<Bool,String>", "params": ["String", "String"]},
+    "random": {"arity": 0, "ret": "Float", "params": []},
+    "abort": {"arity": 1, "ret": "Never", "params": ["String"]},
 }
 
 
@@ -101,7 +105,7 @@ class _Resolver:
             self.module = module
         for name, info in BUILTINS.items():
             self.globals[name] = Sym(name, "builtin", Span(1, 1, 1), ty=info["ret"],
-                                     arity=info["arity"])
+                                     params=info["params"], arity=info["arity"])
 
         # 第一遍：登记全部类型、枚举构造器与函数
         for item in program.items:

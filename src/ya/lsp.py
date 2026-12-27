@@ -431,8 +431,12 @@ class YLanguageServer:
         target_uri = uri
         target_src = source
         if target_path is not None:
-            target_uri = path_to_uri(target_path)
-            if target_uri != uri:
+            # 若目标就是当前文档本身，沿用客户端传入的 uri 原样字符串（避免短路径/软链接形式差异）
+            if target_path.resolve() == uri_to_path(uri).resolve():
+                target_uri = uri
+                target_src = source
+            else:
+                target_uri = path_to_uri(target_path)
                 try:
                     target_src = target_path.read_text(encoding="utf-8")
                 except OSError:

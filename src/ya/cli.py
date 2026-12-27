@@ -67,7 +67,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_test = sub.add_parser("test", help="运行 *_test.ya 测试（支持 main 或独立 test_ 函数）")
     p_test.add_argument("path", nargs="?", default=None,
                         help="测试文件或目录（默认项目的 tests/ya，无项目时当前目录下 tests/ya）")
-    sub.add_parser("repl", help="交互式执行（v0.4）")
+    p_repl = sub.add_parser("repl", help="交互式执行（v0.4）")
+    p_repl.add_argument("--no-history", action="store_true",
+                        help="不读写 REPL 历史文件（默认交互模式写在 ~/.ya/repl_history）")
+    p_repl.add_argument("--history-file", default=None,
+                        help="历史文件路径（也可用环境变量 YA_REPL_HISTORY；设为空串等价于 --no-history）")
     sub.add_parser("lsp", help="启动语言服务器（stdio LSP，提供诊断、悬停、补全与跳转）")
 
     p_fetch = sub.add_parser("fetch", help="解析并预拉取 ya.toml 中声明的项目依赖（并写入 ya.lock）")
@@ -567,7 +571,7 @@ def main(argv: list[str] | None = None) -> int:
         return new_project(args.name)
     if args.command == "repl":
         from .repl import run_repl
-        return run_repl()
+        return run_repl(history=not args.no_history, history_path=args.history_file)
     if args.command == "lsp":
         from .lsp import serve_stdio
         return serve_stdio()

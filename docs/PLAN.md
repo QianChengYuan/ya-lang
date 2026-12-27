@@ -347,7 +347,7 @@ ya-lang/
 │   ├── diagnostics.py    # 错误码登记与带上下文/关联位置的四段式诊断
 │   ├── types.py          # canonical 类型工具
 │   ├── fmt.py            # 基于词法 token 间距的代码格式化器
-│   ├── repl.py           # 交互式 REPL
+│   ├── repl.py           # 交互式 REPL（增量执行、提交历史与 Tab 补全）
 │   └── cli.py            # 命令行入口
 ├── tools/                # build_site.py（网站/演练场构建）与 check_docs.py（文档口径检查）
 ├── stdlib/               # 十一个 .ya 标准库模块（text/list/map/math/io/path/test/args/json/regex/time，打包为 ya.stdlib 子包数据）
@@ -373,7 +373,7 @@ ya-lang/
 | `ya build [文件]` | 产出 Node 可运行的 `.mjs` 与浏览器命令行式交互页 `.html` | ✅ v0.5（主干校准命名） |
 | `ya fmt [路径...]` | token 级统一缩进、空格与换行；省略路径默认当前目录；`--check` 打印 diff | ✅ v0.3（主干升级） |
 | `ya test [路径]` | 运行 `*_test.ya`：有 `main` 按文件执行，无 `main` 逐个隔离执行 `test_` 函数并汇总失败 | ✅ v0.3（主干扩展） |
-| `ya repl` | 增量交互输入、多行输入与出错回滚 | ✅ v0.4 |
+| `ya repl [--no-history] [--history-file 路径]` | 增量交互输入、多行输入与出错回滚；主干补提交历史（默认 `~/.ya/repl_history`，可用 `YA_REPL_HISTORY` 改路径或禁用）、`:history` 与 Tab 补全（命令、名字、成员方法） | ✅ v0.4（主干增强） |
 | `ya lsp` | stdio LSP 服务（诊断、悬停、补全、签名提示、跳转、Code Action；主干补引用、重命名、文档符号、整篇格式化） | ✅ v0.7（主干增强） |
 | `ya fetch [--offline] [--locked] [--update]` | 预拉取项目依赖到本地缓存并写入/更新 `ya.lock`；`--offline` 只用本地路径/本地芽圃与缓存，`--locked` 只按锁文件安装且不改写，`--update` 忽略锁定版本重新解析 | ✅ v0.8（主干加锁文件与范围） |
 | `ya pack [--index 目录]` | 打包当前项目为 zip 并计算 sha256，可同步更新静态芽圃 `index.json` | ✅ v0.8 |
@@ -522,7 +522,7 @@ tests/
 
 1. **公开与反馈入口先行**：仓库公开到 GitHub，配置 issue 模板；找 3～5 位种子用户照 `docs/GETTING_STARTED.md` 独立走完 `ya new` → `ya run` → `ya build` → 浏览器打开，记录卡点与改进建议（v1.0 验收要求至少 10 位真实用户连续使用一个月并提交 3 条以上建议）。
 2. **先降试用门槛，再写重型工具**：✅ v0.6 已落地基于 Pyodide 的浏览器在线演练场原型（`site/playground.html` + GitHub Pages 自动发布），陌生人无需安装 Python 即可在网页里运行、检查、格式化与分享代码。后续继续打磨试用体验（如编辑器高亮、演练场与入门教程联动）。
-3. **按真实反馈补「可依赖」能力**：✅ v0.7 已基于现有 Python 前端落地最小语言服务器（`ya lsp`：实时诊断、悬停、补全、定义跳转）与零依赖 VS Code 客户端；✅ v0.8 已落地简化版静态芽圃（`index.json` + zip 按精确版本远程拉取、sha256 与防穿越安全校验、本地缓存离线复用、`ya fetch`/`ya pack` 命令与 GitHub Pages 官方示例芽圃）；✅ 主干已补齐内建 `HashMap`/`HashSet`、`trait`/`impl` 与用户自定义泛型、函数值/闭包及 `json`/`regex`/`time`/`args`/`path` 标准库；✅ 主干 P0 一致性修复、P1 表达力补齐、P2 数值运算补齐（位运算/移位/`**`/科学计数法字面量）、P2 机器可读诊断（`ya check --json`）、P2 文本拼接/IO 扩展（`join_text`、`print_err`、`append_file`、`env_get`、`exit`、`stdlib.path`）、P2 LSP 重构能力（引用、重命名、文档符号、整篇格式化）、P2 依赖版本范围 + lockfile（语义化版本范围、`ya.lock` 可复现安装、`ya fetch --locked/--update`）与 P2 内建类型 `impl`（标量与泛型内建类型的固有 `impl` 与 `impl Trait for`）均已落地（见 `docs/REVIEW.md`）。后续在 1.0 冻结前按 P2 继续打磨（接口动态分发、REPL 历史与补全等）；测试集按独立用例逐步扩展（当前 200 项，含 `test_v11.py` 10 项、`test_v12.py` 18 项、`test_v13.py` 13 项、`test_v15.py` 12 项双后端差分、`test_v14.py` 5 项 `ya check --json` 回归、`test_v16.py` 21 项 LSP 回归、`test_v17.py` 14 项版本范围与 lockfile 回归与 `test_v18.py` 21 项内建类型 impl 回归），同时保持双后端逐字比对。
+3. **按真实反馈补「可依赖」能力**：✅ v0.7 已基于现有 Python 前端落地最小语言服务器（`ya lsp`：实时诊断、悬停、补全、定义跳转）与零依赖 VS Code 客户端；✅ v0.8 已落地简化版静态芽圃（`index.json` + zip 按精确版本远程拉取、sha256 与防穿越安全校验、本地缓存离线复用、`ya fetch`/`ya pack` 命令与 GitHub Pages 官方示例芽圃）；✅ 主干已补齐内建 `HashMap`/`HashSet`、`trait`/`impl` 与用户自定义泛型、函数值/闭包及 `json`/`regex`/`time`/`args`/`path` 标准库；✅ 主干 P0 一致性修复、P1 表达力补齐、P2 数值运算补齐（位运算/移位/`**`/科学计数法字面量）、P2 机器可读诊断（`ya check --json`）、P2 文本拼接/IO 扩展（`join_text`、`print_err`、`append_file`、`env_get`、`exit`、`stdlib.path`）、P2 LSP 重构能力（引用、重命名、文档符号、整篇格式化）、P2 依赖版本范围 + lockfile（语义化版本范围、`ya.lock` 可复现安装、`ya fetch --locked/--update`）、P2 内建类型 `impl`（标量与泛型内建类型的固有 `impl` 与 `impl Trait for`）与 P2 REPL 历史与补全（提交历史落盘、`:history`、Tab 补全）均已落地（见 `docs/REVIEW.md`）。后续在 1.0 冻结前按 P2 继续打磨（接口动态分发等）；测试集按独立用例逐步扩展（当前 226 项，含 `test_v11.py` 10 项、`test_v12.py` 18 项、`test_v13.py` 13 项、`test_v15.py` 12 项双后端差分、`test_v14.py` 5 项 `ya check --json` 回归、`test_v16.py` 21 项 LSP 回归、`test_v17.py` 14 项版本范围与 lockfile 回归、`test_v18.py` 21 项内建类型 impl 回归与 `test_v19.py` 26 项 REPL 历史与补全回归），同时保持双后端逐字比对。
 4. **冻结观察期**：功能齐备后发布 `v1.0-rc.1`，只修 bug 与文档歧义、不加特性，进入至少一个月的公开试用观察；达成第六节 v1.0 验收标准后再发布正式版。
 
 ---

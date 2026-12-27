@@ -4,6 +4,12 @@
 
 ## 未发布（按新用户体验建议顺序修复）
 
+- P2 REPL 历史与补全（按 `docs/REVIEW.md` 第 5、7 节推进，新增 `tests/test_v19.py` 26 项回归）：
+  - **提交历史**：每次提交记一条（完整的多行输入算一条、冒号命令也算一条），空白输入与连续重复不记，最多保留 1000 条；交互模式（TTY）下落盘到 `~/.ya/repl_history`（父目录自动创建、先写临时文件再原子替换），环境变量 `YA_REPL_HISTORY` 可改路径、设为空串禁用，`ya repl --no-history` 不读写历史文件、`ya repl --history-file 路径` 指定文件；管道输入只在内存里记、不写文件，拿不到主目录时同样不落盘。历史文件每行一条 JSON 字符串（多行输入也能存一行），手写纯文本行按原样读回，损坏或读不了的文件当作空历史。
+  - **冒号命令**：新增 `:history` 查看最近 20 条（带序号）；`:reset` 只清变量/函数/类型/导入，不再影响历史。
+  - **Tab 补全**：按光标前的文本返回「要替换的前缀 + 候选」——行首 `:` 补冒号命令；其余位置补关键字、内建函数、会话里的变量/函数/类型、枚举分支与 `use` 导入别名；`接收者.` 之后补成员（变量按类型给内建方法表、内建类型 `impl` 登记的方法含接口实现、用户类型方法与记录字段；类型名后面补枚举分支与方法；导入别名后面补该模块的函数、类型与枚举分支；未知接收者不给候选）。交互模式接 readline（Tab 补全、↑/↓ 翻历史，提交时同步进 readline 历史），没有 readline 时安静跳过。
+  - **验收与文档**：`tests/test_v19.py` 26 项（历史文件编码/解码/合并/上限/往返与损坏文件、管道与交互两种模式的历史行为、`:history`/`:reset`/多行输入、`--no-history` 与空路径、命令/名字/成员/模块/枚举/impl 方法/未知接收者的补全与 readline 回调）；全量 unittest 226 项（仅既有缺 `setuptools` 的 wheel 用例失败）、`ya fmt --check`（50 个文件）与 `tools/check_docs.py` 通过；文档同步 `docs/SPEC.md`（§9「P2 REPL 历史与补全」、未实现清单与 REPL 补充规则）、`docs/REVIEW.md`（第 0 节推进状态、第 5 节 REPL 行、第 7 节 P2 行与下一步）、`docs/PLAN.md`（命令表、目录树、§10）、`README.md`（主干说明、目录树）、`docs/GETTING_STARTED.md`（REPL 一节）与 `FUTURE.md`。
+
 - P2 内建类型 `impl`（按 `docs/REVIEW.md` 第 5、7 节推进，新增 `tests/test_v18.py` 21 项回归）：
   - **可写 impl 的内建类型**：`Int`、`Float`、`Bool`、`String`（标量）与 `List<T>`、`Option<T>`、`Result<T,E>`、`HashMap<K,V>`、`HashSet<T>`（泛型；别名 `Map`/`Set` 归一化为 `HashMap`/`HashSet`）；固有方法 `impl Int { ... }` 与接口实现 `impl Show for Int { ... }` 都支持，`Void`/`Never` 报 `E0303`，未知类型名仍报 `E0304`。
   - **泛型只接受全泛型形式**：`impl<T> List<T>`、`impl<T, E> Result<T, E>`、`impl<K, V> HashMap<K, V>`；按具体类型实参特化（`impl List<Int>`、`impl<T> HashMap<T, T>`）与给标量声明类型参数（`impl<T> Int`）报 `E0301`。

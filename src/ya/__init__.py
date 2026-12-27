@@ -3,4 +3,4 @@
 当前状态：v0.5 成苗——JavaScript 后端、项目配置、ya new 与 ya build。
 """
 
-__version__ = "0.6.0"
+__version__ = "0.6.1"

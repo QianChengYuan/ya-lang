@@ -20,7 +20,7 @@ _EXAMPLE_SPECS = [
     ("shapes", "05 · 枚举与 match", "05_shapes.ya", ""),
     ("list", "07 · 列表与循环", "07_list_fruit.ya", ""),
     ("mixed", "10 · 中文标识符混用", "10_mixed_names.ya", ""),
-    ("tip", "12 · 小费计算器（带输入）", "12_tip_calc.ya", "100\n15\n"),
+    ("tip", "12 · 小费计算器（弹窗交互输入）", "12_tip_calc.ya", ""),
 ]
 
 _ERROR_DEMO = '''# 故意写错：让编译器用中文告诉你怎么改
@@ -176,10 +176,10 @@ _TEMPLATE = r"""<style>
     <div>
       <div class="pg-label">main.ya <span>Tab 缩进 · Ctrl/Cmd + Enter 运行</span></div>
       <textarea id="pg-editor" class="pg-editor" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
-      <div class="pg-label" style="margin-top:12px">预填标准输入（可选） <span>每行对应一次 input() 读取</span></div>
-      <textarea id="pg-stdin" class="pg-stdin" placeholder="例如分两行写：&#10;100&#10;15" spellcheck="false"></textarea>
+      <div class="pg-label" style="margin-top:12px">预填输入（可选） <span>默认留空即可：input() 会弹出输入框让你现场输入</span></div>
+      <textarea id="pg-stdin" class="pg-stdin" placeholder="留空：每次 input() 弹窗询问（推荐体验交互过程）&#10;填写：优先按行读取此处内容，用完后继续弹窗" spellcheck="false"></textarea>
       <div class="pg-tips">
-        小贴士：程序每次调用 <code>input()</code> 会按顺序从上面文本框取一行；如果读完还不够，会给出 <code>E0704</code> 提示，回到这里补几行再运行即可。
+        小贴士：程序调用 <code>input()</code> 时会弹出浏览器输入框，弹窗里会显示当前提示文字，你输入的值会回显在右侧输出记录中；点击弹窗「取消」表示输入结束（<code>E0704</code>）。若想免弹窗一次跑完，可在上方提前按行填好输入。
       </div>
     </div>
     <div>
@@ -349,6 +349,11 @@ __YA_STDLIB_FILES__ = _json.loads(__YA_STDLIB_JSON)
     return envPromise;
   }
 
+  function askUserInput(message) {
+    const value = window.prompt(message || "请输入：", "");
+    return value === null ? null : value;
+  }
+
   async function runAction(kind) {
     setBusy(true);
     try {
@@ -357,6 +362,7 @@ __YA_STDLIB_FILES__ = _json.loads(__YA_STDLIB_JSON)
       await new Promise((r) => setTimeout(r, 20)); // 让状态文字先渲染到屏幕
       pyodide.globals.set("__ya_code", editor.value);
       pyodide.globals.set("__ya_stdin", stdinBox.value);
+      pyodide.globals.set("__ya_ask_input", askUserInput);
       if (kind === "fmt") {
         const res = JSON.parse(pyodide.runPython(`
 import json as _json
@@ -368,10 +374,13 @@ _json.dumps(_fmt(__ya_code), ensure_ascii=False)
         return;
       }
       const fnName = kind === "check" ? "check_source" : "run_source";
+      const callArgs = kind === "check"
+        ? '__ya_code, workdir="/ya-playground"'
+        : '__ya_code, __ya_stdin, workdir="/ya-playground", ask_input=__ya_ask_input';
       const res = JSON.parse(pyodide.runPython(`
 import json as _json
 from ya.playground import ${fnName} as _f
-_json.dumps(_f(__ya_code, __ya_stdin, workdir="/ya-playground"), ensure_ascii=False)
+_json.dumps(_f(${callArgs}), ensure_ascii=False)
 `));
       showResult(res);
       setStatus(res.ok ? (kind === "check" ? "类型检查通过" : "运行完成 · 环境已就绪，再点运行秒出结果") : (res.stage === "compile" ? "编译报错 · 看看下方「提示」怎么改" : "运行出错 · 看看下方报错提示"));

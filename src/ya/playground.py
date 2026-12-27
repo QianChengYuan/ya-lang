@@ -12,7 +12,7 @@ import os
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 from .diagnostics import CompileError, RuntimeFault, render
 from .eval import evaluate
@@ -47,10 +47,64 @@ def _render_error(err: CompileError | RuntimeFault, source: str) -> str:
     )
 
 
+class _RecordingOut(io.StringIO):
+    """记录尚未消费的 print 行文本，供交互输入弹窗当作提示文案。"""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.recent: list[str] = []
+
+    def write(self, s: str) -> int:
+        for line in s.splitlines():
+            if line:
+                self.recent.append(line)
+        return super().write(s)
+
+    def take_prompt(self) -> str:
+        text = "\n".join(self.recent[-4:]) if self.recent else ""
+        self.recent.clear()
+        return text
+
+    def echo(self, text: str) -> None:
+        super().write(text)
+
+
+class _InteractiveStdin:
+    """优先按行读取预填 stdin；读完后调用 ask_input(prompt) 现场获取输入。
+
+    ask_input 返回 None 表示用户取消，readline 返回 "" 触发 E0704；
+    用户输入空文本则返回 "\\n"（与终端按回车一致，不会误判为 EOF）。
+    """
+
+    def __init__(self, stdin: str, out: _RecordingOut,
+                 ask_input: Callable[[str], str | None] | None) -> None:
+        self._lines = stdin.splitlines()
+        self._out = out
+        self._ask = ask_input
+
+    def readline(self) -> str:
+        if self._lines:
+            return self._lines.pop(0) + "\n"
+        if self._ask is not None:
+            value = self._ask(self._out.take_prompt() or "请输入：")
+            if value is None:
+                self._out.recent.clear()
+                return ""
+            text = str(value)
+            self._out.echo(text + "\n")
+            return text + "\n"
+        return ""
+
+
 def run_source(source: str, stdin: str = "",
-               workdir: Path | str | None = None) -> dict[str, Any]:
-    """编译并运行一段 .ya 源码；输入从 stdin 字符串逐行读取。"""
-    return _execute(source, stdin=stdin, workdir=workdir, run=True)
+               workdir: Path | str | None = None,
+               ask_input: Callable[[str], str | None] | None = None) -> dict[str, Any]:
+    """编译并运行一段 .ya 源码。
+
+    优先消费 stdin 预填行；传入 ask_input(prompt) 回调时，预填耗尽或留空后
+    通过回调现场询问用户（浏览器端对应 window.prompt）。
+    """
+    return _execute(source, stdin=stdin, workdir=workdir, run=True, ask_input=ask_input)
 
 
 def check_source(source: str, workdir: Path | str | None = None) -> dict[str, Any]:
@@ -66,7 +120,7 @@ def format_code(source: str) -> dict[str, Any]:
 
 
 def _execute(source: str, stdin: str, workdir: Path | str | None,
-             run: bool) -> dict[str, Any]:
+             run: bool, ask_input: Callable[[str], str | None] | None = None) -> dict[str, Any]:
     with _entry_workspace(source, workdir) as (root, entry_path):
         try:
             module = compile_entry(entry_path)
@@ -80,9 +134,9 @@ def _execute(source: str, stdin: str, workdir: Path | str | None,
                 "ok": True, "stage": "check", "code": 0,
                 "stdout": f"检查通过：{ENTRY_NAME}\n", "stderr": "",
             }
-        out = io.StringIO()
+        out = _RecordingOut()
         try:
-            evaluate(module.program, out=out, inp=io.StringIO(stdin))
+            evaluate(module.program, out=out, inp=_InteractiveStdin(stdin, out, ask_input))
         except (CompileError, RuntimeFault) as err:
             return {
                 "ok": False, "stage": "run", "code": 1,

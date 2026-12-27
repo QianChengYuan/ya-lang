@@ -105,6 +105,55 @@ class PlaygroundRunnerTest(unittest.TestCase):
                     self.assertEqual(got["stderr"], expected.stderr)
                     self.assertIn("main.ya:", got["stderr"])
 
+    def test_interactive_prompt_echo_cancel_and_prefill(self) -> None:
+        src = (
+            'fn main() {\n'
+            '    print("小费计算器")\n'
+            '    print("请输入消费金额（元）：")\n'
+            '    let amount = input().to_float()\n'
+            '    print("请输入百分比：")\n'
+            '    let pct = input().to_int()\n'
+            '    print("结果 {amount + pct.to_float()}")\n'
+            '}\n'
+        )
+        # 1. 留空时两次都弹窗，prompt 带提示文字，输入回显到输出
+        prompts: list[str] = []
+        answers = iter(["100", "15"])
+
+        def ask(msg: str) -> str | None:
+            prompts.append(msg)
+            return next(answers)
+
+        res = run_source(src, workdir=None, ask_input=ask)
+        self.assertTrue(res["ok"], res["stderr"])
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("请输入消费金额（元）", prompts[0])
+        self.assertIn("请输入百分比", prompts[1])
+        self.assertIn("请输入消费金额（元）：\n100\n", res["stdout"])
+        self.assertIn("请输入百分比：\n15\n", res["stdout"])
+        self.assertIn("结果 115.0", res["stdout"])
+
+        # 2. 预填一行、用完后再弹窗一次
+        prompts.clear()
+        res2 = run_source(src, stdin="200\n", ask_input=lambda m: (prompts.append(m) or "10"))
+        self.assertTrue(res2["ok"], res2["stderr"])
+        self.assertEqual(len(prompts), 1)
+        self.assertIn("结果 210.0", res2["stdout"])
+
+        # 3. 弹窗点取消 → 返回 None → E0704
+        res3 = run_source(src, ask_input=lambda m: None)
+        self.assertFalse(res3["ok"])
+        self.assertEqual(res3["stage"], "run")
+        self.assertIn("E0704", res3["stderr"])
+
+        # 4. 弹窗里直接按回车（空字符串）不算 EOF，返回空文本后交给后续逻辑处理
+        empty_res = run_source(
+            'fn main() {\n    let s = input()\n    print("[" + s + "]")\n}\n',
+            ask_input=lambda m: "",
+        )
+        self.assertTrue(empty_res["ok"], empty_res["stderr"])
+        self.assertEqual(empty_res["stdout"], "\n[]\n")
+
     def test_check_source_and_format_code(self) -> None:
         self.assertTrue(check_source('fn main() {\n    print(1 / 0)\n}\n')["ok"])
         bad = check_source('fn main() {\n    let x = "a" + 1\n}\n')
@@ -132,6 +181,10 @@ class PlaygroundSiteTest(unittest.TestCase):
             self.assertEqual(len(payload["stdlibFiles"]), 6)
             self.assertGreaterEqual(len(payload["examples"]), 6)
             self.assertIn("pyodide@", payload["pyodideScript"])
+            self.assertIn("window.prompt", page)
+            self.assertIn("ask_input=__ya_ask_input", page)
+            tip_ex = next(x for x in payload["examples"] if x["id"] == "tip")
+            self.assertEqual(tip_ex["stdin"], "")
 
             index = (out / "index.html").read_text(encoding="utf-8")
             self.assertIn('href="playground.html"', index)

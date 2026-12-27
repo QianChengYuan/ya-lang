@@ -79,14 +79,19 @@ class _InteractiveStdin:
     """
 
     def __init__(self, stdin: str, out: _RecordingOut,
-                 ask_input: Callable[[str], str | None] | None) -> None:
+                 ask_input: Callable[[str], str | None] | None,
+                 echo_input: bool = False) -> None:
         self._lines = stdin.splitlines()
         self._out = out
         self._ask = ask_input
+        self._echo = echo_input
 
     def readline(self) -> str:
         if self._lines:
-            return self._lines.pop(0) + "\n"
+            line = self._lines.pop(0)
+            if self._echo:
+                self._out.echo(line + "\n")
+            return line + "\n"
         if self._ask is not None:
             value = self._ask(self._out.take_prompt() or "请输入：")
             if value is None or (isinstance(value, str) and value == CANCEL_TOKEN):
@@ -100,13 +105,16 @@ class _InteractiveStdin:
 
 def run_source(source: str, stdin: str = "",
                workdir: Path | str | None = None,
-               ask_input: Callable[[str], str | None] | None = None) -> dict[str, Any]:
+               ask_input: Callable[[str], str | None] | None = None,
+               echo_input: bool = False) -> dict[str, Any]:
     """编译并运行一段 .ya 源码。
 
     优先消费 stdin 预填行；传入 ask_input(prompt) 回调时，预填耗尽或留空后
     通过回调现场询问用户（浏览器端对应 window.prompt）。
+    echo_input=True 时把预填行也回显到输出中（演练场模拟终端交互记录用）。
     """
-    return _execute(source, stdin=stdin, workdir=workdir, run=True, ask_input=ask_input)
+    return _execute(source, stdin=stdin, workdir=workdir, run=True,
+                    ask_input=ask_input, echo_input=echo_input)
 
 
 def check_source(source: str, workdir: Path | str | None = None) -> dict[str, Any]:
@@ -122,7 +130,8 @@ def format_code(source: str) -> dict[str, Any]:
 
 
 def _execute(source: str, stdin: str, workdir: Path | str | None,
-             run: bool, ask_input: Callable[[str], str | None] | None = None) -> dict[str, Any]:
+             run: bool, ask_input: Callable[[str], str | None] | None = None,
+             echo_input: bool = False) -> dict[str, Any]:
     with _entry_workspace(source, workdir) as (root, entry_path):
         try:
             module = compile_entry(entry_path)
@@ -138,7 +147,8 @@ def _execute(source: str, stdin: str, workdir: Path | str | None,
             }
         out = _RecordingOut()
         try:
-            evaluate(module.program, out=out, inp=_InteractiveStdin(stdin, out, ask_input))
+            evaluate(module.program, out=out,
+                     inp=_InteractiveStdin(stdin, out, ask_input, echo_input))
         except (CompileError, RuntimeFault) as err:
             return {
                 "ok": False, "stage": "run", "code": 1,

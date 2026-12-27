@@ -133,11 +133,13 @@ class PlaygroundRunnerTest(unittest.TestCase):
         self.assertIn("请输入百分比：\n15\n", res["stdout"])
         self.assertIn("结果 115.0", res["stdout"])
 
-        # 2. 预填一行、用完后再弹窗一次
+        # 2. 预填一行、用完后再弹窗一次；echo_input=True 时预填行也回显
         prompts.clear()
-        res2 = run_source(src, stdin="200\n", ask_input=lambda m: (prompts.append(m) or "10"))
+        res2 = run_source(src, stdin="200\n", echo_input=True,
+                          ask_input=lambda m: (prompts.append(m) or "10"))
         self.assertTrue(res2["ok"], res2["stderr"])
         self.assertEqual(len(prompts), 1)
+        self.assertIn("请输入消费金额（元）：\n200\n", res2["stdout"])
         self.assertIn("结果 210.0", res2["stdout"])
 
         # 3. 弹窗点取消 → 返回 None 或跨语言哨兵 CANCEL_TOKEN → E0704
@@ -186,8 +188,14 @@ class PlaygroundSiteTest(unittest.TestCase):
             self.assertIn("pyodide@", payload["pyodideScript"])
             self.assertIn("window.prompt", page)
             self.assertIn("ask_input=__ya_ask_input", page)
+            # 终端一体化布局：输入队列紧贴右侧输出区，不再在左侧代码下方放独立预填框
+            self.assertIn('id="pg-queue-input"', page)
+            self.assertIn('id="pg-queue-tags"', page)
+            self.assertNotIn('id="pg-stdin"', page)
+            self.assertIn("renderDiagnostic", page)
+            self.assertIn("pg-err-code", page)
             tip_ex = next(x for x in payload["examples"] if x["id"] == "tip")
-            self.assertEqual(tip_ex["stdin"], "")
+            self.assertNotIn("stdin", tip_ex)
 
             index = (out / "index.html").read_text(encoding="utf-8")
             self.assertIn('href="playground.html"', index)

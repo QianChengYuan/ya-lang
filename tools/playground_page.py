@@ -15,13 +15,14 @@ PYODIDE_VERSION = "314.0.8"
 PYODIDE_BASE = f"https://cdn.jsdelivr.net/npm/pyodide@{PYODIDE_VERSION}"
 
 _EXAMPLE_SPECS = [
-    ("hello", "01 · 你好世界", "01_hello.ya", ""),
-    ("factorial", "02 · 阶乘与函数", "02_factorial.ya", ""),
-    ("shapes", "05 · 枚举与 match", "05_shapes.ya", ""),
-    ("list", "07 · 列表与循环", "07_list_fruit.ya", ""),
-    ("mixed", "10 · 中文标识符混用", "10_mixed_names.ya", ""),
-    ("tip", "12 · 小费计算器（弹窗交互输入）", "12_tip_calc.ya", ""),
+    ("hello", "01 · 你好世界", "01_hello.ya"),
+    ("factorial", "02 · 阶乘与函数", "02_factorial.ya"),
+    ("shapes", "05 · 枚举与 match", "05_shapes.ya"),
+    ("list", "07 · 列表与循环", "07_list_fruit.ya"),
+    ("mixed", "10 · 中文标识符混用", "10_mixed_names.ya"),
+    ("tip", "12 · 小费计算器（交互输入）", "12_tip_calc.ya"),
 ]
+
 
 _ERROR_DEMO = '''# 故意写错：让编译器用中文告诉你怎么改
 fn main() {
@@ -42,14 +43,14 @@ def build_payload(root: Path) -> dict:
         stdlib_files[f"stdlib/{p.name}"] = p.read_text(encoding="utf-8")
 
     examples = []
-    for ex_id, label, filename, stdin in _EXAMPLE_SPECS:
+    for ex_id, label, filename in _EXAMPLE_SPECS:
         examples.append({
             "id": ex_id, "label": label,
             "code": (root / "examples" / filename).read_text(encoding="utf-8"),
-            "stdin": stdin,
         })
     examples.append({
-        "id": "error-demo", "label": "★ 看中文报错长什么样", "code": _ERROR_DEMO, "stdin": "",
+        "id": "error-demo", "label": "★ 看中文报错长什么样",
+        "code": _ERROR_DEMO,
     })
     return {
         "pyFiles": py_files,
@@ -95,13 +96,13 @@ import ya.playground as _pg
 _TEMPLATE = r"""<style>
 .pg-intro { margin: 4px 0 18px; }
 .pg-intro h1 { margin: 0 0 6px; font-size: 26px; color: var(--green-dark, #124a2f); }
-.pg-intro p { margin: 6px 0; color: var(--muted, #5a6f62); }
+.pg-intro p { margin: 6px 0; color: var(--muted, #5a6f62); font-size: 14px; }
 .pg-card {
   background: #fff; border: 1px solid #d7e6dc; border-radius: 14px;
   padding: 16px 18px; margin-bottom: 16px;
   box-shadow: 0 8px 24px rgba(20, 87, 55, 0.06);
 }
-.pg-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.pg-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; }
 .pg-toolbar select {
   padding: 8px 12px; border-radius: 8px; border: 1px solid #c4d8cb;
   background: #f6faf7; font-size: 14px; color: #1d2b22; max-width: 100%;
@@ -115,47 +116,68 @@ _TEMPLATE = r"""<style>
 .pg-btn:disabled { opacity: .6; cursor: wait; }
 .pg-btn.pg-primary { background: #1f7a4c; border-color: #1f7a4c; color: #fff; font-weight: 600; }
 .pg-btn.pg-primary:hover:not(:disabled) { background: #17653d; }
+.pg-btn-sm { padding: 4px 10px; font-size: 12px; border-radius: 6px; }
 .pg-status { font-size: 13px; color: #5a6f62; margin-left: auto; }
 .pg-status.pg-err { color: #b3261e; }
-.pg-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+.pg-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
 @media (max-width: 980px) { .pg-grid { grid-template-columns: 1fr; } }
 .pg-label { display: flex; justify-content: space-between; align-items: baseline; font-size: 14px; font-weight: 600; margin-bottom: 8px; color: #124a2f; }
 .pg-label span { font-weight: 400; font-size: 12px; color: #6b7f72; }
 .pg-editor {
-  width: 100%; min-height: 420px; resize: vertical;
+  width: 100%; height: 540px; resize: vertical; box-sizing: border-box;
   padding: 14px 16px; border-radius: 10px; border: 1px solid #c4d8cb;
   background: #0f1f17; color: #e6f6ec; caret-color: #7ee2a8;
   font-family: "Cascadia Code", Consolas, "Courier New", monospace;
   font-size: 14px; line-height: 1.65; tab-size: 4; white-space: pre; overflow: auto;
 }
 .pg-editor:focus { outline: 2px solid #4ba872; outline-offset: 1px; }
-.pg-stdin {
-  width: 100%; min-height: 76px; margin-top: 12px; resize: vertical;
-  padding: 10px 12px; border-radius: 8px; border: 1px solid #c4d8cb;
-  font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; line-height: 1.5;
+
+/* 右侧一体化运行终端：输出、输入、结果自上而下紧贴 */
+.pg-term {
+  border-radius: 10px; overflow: hidden; border: 1px solid #c4d8cb; background: #fff;
 }
+.pg-term-bar {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 8px 14px; background: #e9f4ed; color: #124a2f;
+  font-size: 13px; font-weight: 600; border-bottom: 1px solid #cfe4d6;
+}
+.pg-term-bar span { font-weight: 400; font-size: 12px; color: #4f6b5b; }
 .pg-out {
-  margin: 0; min-height: 220px; max-height: 520px; overflow: auto;
-  padding: 14px 16px; border-radius: 10px;
-  background: #0f1f17; color: #d9f2e3;
+  margin: 0; height: 320px; overflow: auto; box-sizing: border-box;
+  padding: 14px 16px; background: #0f1f17; color: #d9f2e3;
   font-family: "Cascadia Code", Consolas, "Courier New", monospace;
   font-size: 14px; line-height: 1.6; white-space: pre-wrap; word-break: break-word;
 }
+.pg-queue-box { padding: 10px 14px 12px; background: #f7fbf8; border-top: 1px solid #d7e6dc; }
+.pg-queue-tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 24px; margin-bottom: 8px; font-size: 12px; color: #6b7f72; }
+.pg-chip {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
+  background: #e3f2e8; color: #17563a; border-radius: 999px;
+  font-family: "Cascadia Code", Consolas, monospace; font-size: 12px;
+}
+.pg-chip b { cursor: pointer; font-weight: 700; color: #6b7f72; margin-left: 3px; }
+.pg-queue-row { display: flex; gap: 8px; }
+.pg-queue-input {
+  flex: 1; min-width: 0; padding: 8px 12px; border-radius: 8px; border: 1px solid #b8d2c1;
+  font-family: "Cascadia Code", Consolas, monospace; font-size: 13px; background: #fff;
+}
+.pg-queue-input:focus { outline: 2px solid #4ba872; outline-offset: 0; }
+.pg-queue-hint { margin-top: 8px; font-size: 12px; color: #5a6f62; line-height: 1.5; }
 .pg-err-box {
   margin-top: 12px; padding: 12px 14px; border-radius: 10px;
   background: #fff4f2; border: 1px solid #f1c2bc; color: #7a1c14;
 }
-.pg-err-box pre {
-  margin: 4px 0 0; font-family: "Cascadia Code", Consolas, monospace;
-  font-size: 13px; line-height: 1.6; white-space: pre-wrap; word-break: break-word;
+.pg-err-text {
+  margin-top: 6px; font-family: "Cascadia Code", Consolas, "Courier New", monospace;
+  font-size: 13px; line-height: 1.6;
 }
+.pg-err-code { white-space: pre; overflow-x: auto; }
+.pg-err-line { white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1em; }
 .pg-ok-box {
   margin-top: 12px; padding: 10px 14px; border-radius: 10px;
   background: #edf8f0; border: 1px solid #bfe3c9; color: #1b5e37; font-size: 14px;
 }
 [hidden] { display: none !important; }
-.pg-tips { font-size: 13px; color: #5a6f62; line-height: 1.7; margin-top: 12px; }
-.pg-tips code { background: #f0f6f2; padding: 1px 5px; border-radius: 4px; }
 </style>
 
 <div class="pg-intro">
@@ -170,22 +192,31 @@ _TEMPLATE = r"""<style>
     <button type="button" class="pg-btn" id="pg-check">✓ 检查类型</button>
     <button type="button" class="pg-btn" id="pg-fmt">格式化</button>
     <button type="button" class="pg-btn" id="pg-share">复制分享链接</button>
-    <span class="pg-status" id="pg-status">就绪：点击「运行」开始（首次会加载一次 Python 运行环境）</span>
+    <span class="pg-status" id="pg-status">就绪：点击「运行」开始</span>
   </div>
   <div class="pg-grid">
     <div>
-      <div class="pg-label">main.ya <span>Tab 缩进 · Ctrl/Cmd + Enter 运行</span></div>
+      <div class="pg-label">代码（main.ya） <span>Tab 缩进 · Ctrl/Cmd + Enter 运行</span></div>
       <textarea id="pg-editor" class="pg-editor" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
-      <div class="pg-label" style="margin-top:12px">预填输入（可选） <span>默认留空即可：input() 会弹出输入框让你现场输入</span></div>
-      <textarea id="pg-stdin" class="pg-stdin" placeholder="留空：每次 input() 弹窗询问（推荐体验交互过程）&#10;填写：优先按行读取此处内容，用完后继续弹窗" spellcheck="false"></textarea>
-      <div class="pg-tips">
-        小贴士：程序调用 <code>input()</code> 时会弹出浏览器输入框，弹窗里会显示当前提示文字，你输入的值会回显在右侧输出记录中；点击弹窗「取消」表示输入结束（<code>E0704</code>）。若想免弹窗一次跑完，可在上方提前按行填好输入。
-      </div>
     </div>
     <div>
-      <div class="pg-label">运行输出 <span id="pg-output-meta"></span></div>
-      <pre id="pg-output" class="pg-out">点击「▶ 运行」或按 Ctrl/Cmd + Enter 查看结果。</pre>
-      <div id="pg-err" class="pg-err-box" hidden><strong id="pg-err-title">编译报错</strong><pre id="pg-err-text"></pre></div>
+      <div class="pg-term">
+        <div class="pg-term-bar">运行终端 <span id="pg-term-state">空闲</span></div>
+        <pre id="pg-output" class="pg-out">点击「▶ 运行」或按 Ctrl/Cmd + Enter 开始。</pre>
+        <div class="pg-queue-box">
+          <div class="pg-label" style="margin-bottom:6px">输入给程序的内容 <span>按回车加入队列，也可粘贴多行</span></div>
+          <div class="pg-queue-tags" id="pg-queue-tags">队列为空：程序遇到 input() 时会弹出输入框请你现场输入</div>
+          <div class="pg-queue-row">
+            <input id="pg-queue-input" class="pg-queue-input" type="text" placeholder="输入一行后按回车（例如：100 或 15）" spellcheck="false" autocomplete="off">
+            <button type="button" class="pg-btn pg-btn-sm" id="pg-enqueue">添加</button>
+            <button type="button" class="pg-btn pg-btn-sm" id="pg-clear-queue">清空队列</button>
+          </div>
+          <div class="pg-queue-hint">
+            程序优先按顺序消费队列；队列用完后会弹窗询问，输入的值会回显在上方终端里。想提前准备多行输入，可直接粘贴含换行的文本，会自动拆成多行加入队列。
+          </div>
+        </div>
+      </div>
+      <div id="pg-err" class="pg-err-box" hidden><strong id="pg-err-title">编译报错</strong><div id="pg-err-text" class="pg-err-text"></div></div>
       <div id="pg-ok" class="pg-ok-box" hidden></div>
     </div>
   </div>
@@ -197,16 +228,19 @@ _TEMPLATE = r"""<style>
   "use strict";
   const DATA = JSON.parse(document.getElementById("pg-data").textContent);
   const editor = document.getElementById("pg-editor");
-  const stdinBox = document.getElementById("pg-stdin");
   const outEl = document.getElementById("pg-output");
-  const outMeta = document.getElementById("pg-output-meta");
+  const termState = document.getElementById("pg-term-state");
   const errBox = document.getElementById("pg-err");
   const errTitle = document.getElementById("pg-err-title");
   const errText = document.getElementById("pg-err-text");
   const okBox = document.getElementById("pg-ok");
   const statusEl = document.getElementById("pg-status");
   const select = document.getElementById("pg-examples");
+  const queueInput = document.getElementById("pg-queue-input");
+  const queueTags = document.getElementById("pg-queue-tags");
   const buttons = ["pg-run", "pg-check", "pg-fmt", "pg-share"].map((id) => document.getElementById(id));
+
+  let inputQueue = [];
 
   for (const ex of DATA.examples) {
     const opt = document.createElement("option");
@@ -224,24 +258,104 @@ _TEMPLATE = r"""<style>
     for (const b of buttons) b.disabled = busy;
   }
 
+  function renderQueue() {
+    queueTags.textContent = "";
+    if (inputQueue.length === 0) {
+      queueTags.textContent = "队列为空：程序遇到 input() 时会弹出输入框请你现场输入";
+      return;
+    }
+    const label = document.createElement("span");
+    label.textContent = "待消费队列：";
+    queueTags.appendChild(label);
+    inputQueue.forEach((item, idx) => {
+      const chip = document.createElement("span");
+      chip.className = "pg-chip";
+      chip.textContent = item === "" ? "(空行)" : item;
+      const close = document.createElement("b");
+      close.textContent = "×";
+      close.title = "移除这一行";
+      close.addEventListener("click", () => {
+        inputQueue.splice(idx, 1);
+        renderQueue();
+      });
+      chip.appendChild(close);
+      queueTags.appendChild(chip);
+    });
+  }
+
+  function enqueueText(raw) {
+    const normalized = raw.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+    const parts = normalized.split("\n");
+    if (parts.length > 1 && parts[parts.length - 1] === "") parts.pop();
+    for (const p of parts) inputQueue.push(p);
+    queueInput.value = "";
+    renderQueue();
+  }
+
+  document.getElementById("pg-enqueue").addEventListener("click", () => {
+    if (queueInput.value !== "") enqueueText(queueInput.value);
+    queueInput.focus();
+  });
+  document.getElementById("pg-clear-queue").addEventListener("click", () => {
+    inputQueue = [];
+    renderQueue();
+    queueInput.focus();
+  });
+  queueInput.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      enqueueText(queueInput.value);
+    }
+  });
+  queueInput.addEventListener("paste", (ev) => {
+    const text = (ev.clipboardData || window.clipboardData).getData("text");
+    if (text && /[\r\n]/.test(text)) {
+      ev.preventDefault();
+      enqueueText(text);
+    }
+  });
+
+  function renderDiagnostic(text) {
+    // 代码行与 ^ 指示行组合为等宽不折行块保证对齐；标题与「提示」段落自动换行避免横向截断。
+    errText.textContent = "";
+    let codeBlock = null;
+    for (const line of text.split("\n")) {
+      const isCode = /^\s*\d+\s*\|/.test(line) || /^\s*\|.*\^/.test(line);
+      if (isCode) {
+        if (!codeBlock) {
+          codeBlock = document.createElement("div");
+          codeBlock.className = "pg-err-code";
+          errText.appendChild(codeBlock);
+        }
+        const div = document.createElement("div");
+        div.textContent = line || " ";
+        codeBlock.appendChild(div);
+      } else {
+        codeBlock = null;
+        const div = document.createElement("div");
+        div.className = "pg-err-line";
+        div.textContent = line || " ";
+        errText.appendChild(div);
+      }
+    }
+  }
+
   function showResult(res) {
     errBox.hidden = true;
     okBox.hidden = true;
     if (res.stderr) {
-      outMeta.textContent = res.stdout ? "（报错前已产生的输出见上方）" : "";
-      outEl.textContent = res.stdout || "（程序没有产生标准输出）";
+      outEl.textContent = res.stdout || (res.stage === "compile" ? "（编译未通过，程序未运行）" : "（程序没有产生标准输出）");
       errTitle.textContent = res.stage === "compile" ? "编译未通过（运行前已拦下）" : "运行出错";
-      errText.textContent = res.stderr;
+      renderDiagnostic(res.stderr);
       errBox.hidden = false;
     } else {
-      outMeta.textContent = "";
       outEl.textContent = res.stdout || "（程序正常结束，没有打印内容）";
       okBox.textContent = res.stage === "check" ? "类型检查通过：没有发现编译期错误。" : "运行成功（退出码 0）。";
       okBox.hidden = false;
     }
+    outEl.scrollTop = outEl.scrollHeight;
   }
 
-  // 压缩分享链接：优先使用 CompressionStream，不支持时退回 URI 编码。
   async function encodeHashCode(text) {
     if (typeof CompressionStream === "function") {
       const cs = new CompressionStream("deflate-raw");
@@ -274,22 +388,20 @@ _TEMPLATE = r"""<style>
     const shared = await decodeHashCode(location.hash || "").catch(() => null);
     if (shared) {
       editor.value = shared;
-      stdinBox.value = "";
       return;
     }
-    const first = DATA.examples[0];
-    editor.value = first.code;
-    stdinBox.value = first.stdin;
+    editor.value = DATA.examples[0].code;
   }
 
   select.addEventListener("change", () => {
     const ex = DATA.examples.find((x) => x.id === select.value);
     if (!ex) return;
     editor.value = ex.code;
-    stdinBox.value = ex.stdin;
+    inputQueue = [];
+    renderQueue();
     errBox.hidden = true;
     okBox.hidden = true;
-    outMeta.textContent = "";
+    termState.textContent = "空闲";
     outEl.textContent = "已载入示例「" + ex.label + "」，点击「▶ 运行」查看结果。";
   });
 
@@ -333,15 +445,18 @@ __YA_STDLIB_FILES__ = _json.loads(__YA_STDLIB_JSON)
   function ensureEnv() {
     if (!envPromise) {
       envPromise = (async () => {
+        termState.textContent = "加载环境中";
         setStatus("正在下载 Python 运行环境（仅首次较慢）…");
         await loadScriptOnce(DATA.pyodideScript);
         setStatus("正在启动 WebAssembly Python…");
         pyodide = await window.loadPyodide({ indexURL: DATA.pyodideIndex });
         setStatus("正在装载芽语言编译器与六个标准库模块…");
         await bootstrapPython(pyodide);
+        termState.textContent = "环境就绪";
         setStatus("环境就绪 · 编译与运行均在本地浏览器完成");
       })().catch((err) => {
         envPromise = null;
+        termState.textContent = "加载失败";
         setStatus("环境加载失败：" + (err && err.message ? err.message : String(err)), true);
         throw err;
       });
@@ -350,6 +465,8 @@ __YA_STDLIB_FILES__ = _json.loads(__YA_STDLIB_JSON)
   }
 
   function askUserInput(message) {
+    termState.textContent = "等待你在弹窗中输入…";
+    setStatus("等待输入：" + message.split("\n").slice(-1)[0]);
     const value = window.prompt(message || "请输入：", "");
     // 用含 NUL 的哨兵字符串传递「取消」，避免 JS null 经 Pyodide 转换产生歧义。
     return value === null ? "\u0000__ya_cancel__" : value;
@@ -360,9 +477,12 @@ __YA_STDLIB_FILES__ = _json.loads(__YA_STDLIB_JSON)
     try {
       await ensureEnv();
       setStatus(kind === "run" ? "正在编译并运行…" : "正在做类型检查…");
-      await new Promise((r) => setTimeout(r, 20)); // 让状态文字先渲染到屏幕
+      termState.textContent = "运行中";
+      errBox.hidden = true;
+      okBox.hidden = true;
+      await new Promise((r) => setTimeout(r, 20));
       pyodide.globals.set("__ya_code", editor.value);
-      pyodide.globals.set("__ya_stdin", stdinBox.value);
+      pyodide.globals.set("__ya_stdin", inputQueue.join("\n"));
       pyodide.globals.set("__ya_ask_input", askUserInput);
       if (kind === "fmt") {
         const res = JSON.parse(pyodide.runPython(`
@@ -371,22 +491,30 @@ from ya.playground import format_code as _fmt
 _json.dumps(_fmt(__ya_code), ensure_ascii=False)
 `));
         editor.value = res.formatted;
+        termState.textContent = "空闲";
         setStatus(res.changed ? "已按官方风格格式化当前代码" : "代码已经符合格式规范，无需改动");
         return;
       }
       const fnName = kind === "check" ? "check_source" : "run_source";
       const callArgs = kind === "check"
         ? '__ya_code, workdir="/ya-playground"'
-        : '__ya_code, __ya_stdin, workdir="/ya-playground", ask_input=__ya_ask_input';
+        : '__ya_code, __ya_stdin, workdir="/ya-playground", ask_input=__ya_ask_input, echo_input=True';
       const res = JSON.parse(pyodide.runPython(`
 import json as _json
 from ya.playground import ${fnName} as _f
 _json.dumps(_f(${callArgs}), ensure_ascii=False)
 `));
       showResult(res);
-      setStatus(res.ok ? (kind === "check" ? "类型检查通过" : "运行完成 · 环境已就绪，再点运行秒出结果") : (res.stage === "compile" ? "编译报错 · 看看下方「提示」怎么改" : "运行出错 · 看看下方报错提示"));
+      termState.textContent = res.ok ? "已完成" : (res.stage === "compile" ? "编译未通过" : "运行出错");
+      setStatus(res.ok ? (kind === "check" ? "类型检查通过" : "运行完成 · 环境已就绪，再点运行秒出结果") : (res.stage === "compile" ? "编译报错 · 看看下方「提示」怎么改" : "运行出错 · 看看下方报错提示"), !res.ok);
     } catch (err) {
-      if (pyodide) setStatus("运行中断：" + (err && err.message ? err.message : String(err)), true);
+      termState.textContent = "中断";
+      const msg = err && err.message ? err.message : String(err);
+      setStatus("运行中断：" + msg, true);
+      okBox.hidden = true;
+      errTitle.textContent = "运行中断";
+      renderDiagnostic(msg);
+      errBox.hidden = false;
     } finally {
       setBusy(false);
     }

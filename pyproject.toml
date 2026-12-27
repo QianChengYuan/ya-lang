@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ya-lang"
-version = "0.6.2"
+version = "0.6.3"
 description = "芽语言（Ya）——写给中文普通人的静态强类型编程语言"
 requires-python = ">=3.11"
 readme = "README.md"

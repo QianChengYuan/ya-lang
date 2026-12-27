@@ -2,7 +2,7 @@
   "name": "ya-lang-highlight",
   "displayName": "芽语言（Ya）语法高亮",
   "description": "芽语言 .ya 文件的 TextMate 语法高亮与基础编辑配置",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "publisher": "ya-lang",
   "engines": {
     "vscode": "^1.80.0"

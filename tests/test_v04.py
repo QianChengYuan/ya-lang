@@ -210,7 +210,7 @@ class SiteTest(unittest.TestCase):
             index = (out / "index.html").read_text(encoding="utf-8")
             self.assertIn("芽语言", index)
             self.assertIn('href="getting-started.html"', index)
-            self.assertIn("v0.6.2", index)
+            self.assertIn("v0.6.3", index)
 
             errors = (out / "errors.html").read_text(encoding="utf-8")
             self.assertIn("E0206", errors)

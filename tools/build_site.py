@@ -331,7 +331,7 @@ def _home_body(version: str) -> str:
 </section>
 
 <section class="quickstart">
-  <h2>三行跑起来</h2>
+  <h2>几条命令跑起来</h2>
   <div class="code-block"><div class="code-lang">ya</div><pre><code class="language-ya">fn main() {{
     print("你好，世界！")
 }}</code></pre></div>

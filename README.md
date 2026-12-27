@@ -8,14 +8,14 @@
 
 ## 快速开始（开发期）
 
-需要 Python 3.11 及以上（原型期的宿主语言）。在仓库根目录下：
+编译与开发需要 Python 3.11 及以上（原型期的宿主语言）；`ya build` 生成的 `.html` 发布物不需要 Python 或芽语言编译器。在仓库根目录下：
 
 ```bash
 # bash / Git Bash
 PYTHONPATH=src python -m ya run examples/01_hello.ya
 PYTHONPATH=src python -m ya run examples/11_wordbook.ya
 PYTHONPATH=src python -m ya check examples/05_shapes.ya
-PYTHONPATH=src python -m ya fmt --check examples stdlib
+PYTHONPATH=src python -m ya fmt --check examples stdlib tests/ya
 PYTHONPATH=src python -m ya test
 PYTHONPATH=src python -m ya repl            # 交互式 REPL，输入 :help 查看命令
 PYTHONPATH=src python -m ya new hello-web   # 生成项目骨架：ya.toml、src/main.ya、tests/ya/
@@ -34,6 +34,8 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 ```
 
 > 后续执行 `pip install -e .` 后，可以直接使用 `ya` 命令（由 `pyproject.toml` 的脚本入口提供）。
+>
+> `ya build examples/12_tip_calc.ya` 会在 `dist/` 下生成 `12_tip_calc.mjs` 与 `12_tip_calc.html`：双击 HTML 可在浏览器中直接运行，或用 `node dist/12_tip_calc.mjs` 在命令行运行。
 
 本地生成并预览文档网站：
 
@@ -46,7 +48,7 @@ python -m http.server 8000 -d site  # 浏览器打开 http://localhost:8000
 
 ```
 ya-lang/
-├── docs/                 # 方案、语言规范、错误码手册
+├── docs/                 # 方案、规范、错误码、教程与各阶段范围
 │   ├── PLAN.md           # 开发方案
 │   ├── SCOPE_v0.2.md     # v0.2 范围与实现笔记
 │   ├── SCOPE_v0.3.md     # v0.3 范围与实现笔记
@@ -80,6 +82,7 @@ ya-lang/
 ├── tests/
 │   ├── golden/           # 黄金用例，每个特性一组 .ya 文件
 │   ├── expected/         # 与用例同名的期望输出或期望错误码
+│   ├── test_golden.py    # 黄金用例逐字比对
 │   ├── test_smoke.py     # 命令行冒烟测试
 │   ├── test_v02.py       # v0.2 错误码与模块补充测试
 │   ├── test_v03.py       # v0.3 格式化与标准库测试

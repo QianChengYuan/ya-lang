@@ -77,7 +77,7 @@ Some    None    Ok      Err
 | 类型 | 写法示例 | 说明 |
 | ---- | -------- | ---- |
 | 列表 | `List<Int>` | 有序、可增长、元素类型一致 |
-| 映射 | `Map<String, Int>` | 键值对集合；键必须可比较 |
+| 映射 | `Map<String, Int>` | 键值对集合；键必须可比较（内建泛型尚未实现，v0.3～v0.5 用 `stdlib/map.ya` 的 `IntMap` 满足常用场景） |
 | 记录 | `type Person = { name: String, age: Int }` | 有名字段 |
 | 枚举 | `type Shape = \| Circle(radius: Float) \| Rect(width: Float, height: Float)` | 和类型，配合 `match` 使用 |
 | 可选 | `Option<T>` | `Some(v)` 或 `None`，取代空值 |
@@ -85,7 +85,7 @@ Some    None    Ok      Err
 
 ### 3.3 函数类型
 
-- 写法：`fn(Int, Int) -> Int`；函数是一等公民，可作参数与返回值。
+- 写法：`fn(Int, Int) -> Int`；设计上函数是一等公民，可作参数与返回值（**尚未实现**：当前函数不能当值使用，见 E0301；计划 v1.0 之后）。
 - 函数参数与返回值**必须**写出类型；局部变量类型自动推导。
 
 ### 3.4 类型规则
@@ -163,7 +163,7 @@ pub fn helper() -> Int { 1 }   # 对外公开
 fn internal() -> Int { 2 }     # 模块私有
 ```
 
-- `use a.b` 从当前文件所在目录加载 `a/b.ya`，模块名取路径最后一段（`b`），用 `b.名字` 访问模块里的函数、类型与枚举构造器（Q9 已定）。
+- `use a.b` 按第 9 节的顺序查找 `a/b.ya`，模块名取路径最后一段（`b`），用 `b.名字` 访问模块里的函数、类型与枚举构造器（Q9 已定）。
 - `pub` 可修饰 `fn` 与 `type`；没有 `pub` 的声明仅本模块可见（E0602）。找不到模块 E0601、循环导入 E0603、模块里没有这个名字 E0604、同一文件里模块名冲突 E0605。
 - 模块里的 `use` 相对该模块自己的目录解析；被导入模块里的 `main` 不会被执行。
 - 项目依赖（v0.5 起）：`ya.toml` 的 `[dependencies]` 支持 `{ path = "../包目录" }` 与本地芽圃目录（`YA_NURSERY`，默认 `~/.ya/nursery/`）的精确版本；依赖包 `tools` 的源码在 `<依赖根>/src/`，`use tools` 加载 `src/tools.ya`，`use tools.extra` 加载 `src/extra.ya`。依赖名必须与对方包 `name` 一致，声明了 `version` 时精确匹配。模块查找顺序为当前模块目录 → 工作目录 → 编译器根目录 → 入口目录 → 项目入口目录 → 依赖包。
@@ -192,7 +192,7 @@ fn internal() -> Int { 2 }     # 模块私有
 1. 官方示例、标准库、包生态用英文标识符；字符串和注释用中文。
 2. 缩进 4 个空格；行尾不留空白；文件末尾留一个空行。
 3. 类型名用大驼峰 `Shape`、`Person`；函数与变量用小写蛇形 `factorial`、`to_float`。
-4. 标准库模块名为英文小写：`text`、`list`、`map`、`math`、`io`。
+4. 标准库模块名为英文小写：`text`、`list`、`map`、`math`、`io`、`test`。
 
 ## 8. 待定问题清单（实现前必须回填）
 

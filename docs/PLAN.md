@@ -254,7 +254,7 @@ fn main() {
 - 一个 `.ya` 文件就是一个模块，文件名即默认模块名。
 - `use utils.text` 引入其他模块；`pub fn` 表示对外公开，没有 `pub` 的就是模块私有。
 - 程序入口约定为 `main` 函数，所在文件由 `ya.toml` 的 `entry` 指定。
-- 依赖与版本写在 `ya.toml` 里；支持本地路径依赖、本地芽圃目录（`YA_NURSERY`）以及 v0.8 落地的静态芽圃远程拉取（`[registry].url` + sha256 校验 + 本地缓存 + `ya fetch`/`ya pack`），均为精确版本匹配；语义化版本范围留待 v1.0 之后。
+- 依赖与版本写在 `ya.toml` 里；支持本地路径依赖、本地芽圃目录（`YA_NURSERY`）以及 v0.8 落地的静态芽圃远程拉取（`[registry].url` + sha256 校验 + 本地缓存 + `ya fetch`/`ya pack`）；主干已补语义化版本范围（`^`/`~`/比较符/通配/组合）与 `ya.lock` 可复现安装（`ya fetch --locked`/`--update`），纯版本号声明保持精确匹配。
 
 ### 3.7 标准库清单（v0.3 首批六个 + 主干新增五个）
 
@@ -341,6 +341,7 @@ ya-lang/
 │   ├── js.py             # JavaScript 后端与浏览器命令行式交互页 HTML
 │   ├── modules.py        # 模块加载、随包标准库定位与跨模块编译
 │   ├── project.py / registry.py # 项目配置、ya new、依赖解析与远程静态芽圃
+│   ├── versions.py / lock.py # 语义化版本范围解析与依赖锁定文件 ya.lock（主干）
 │   ├── playground.py     # 在线演练场运行接口（Pyodide 与本地共用）
 │   ├── lsp.py            # LSP（诊断、悬停、补全、签名提示、跳转、快速修复、引用、重命名、文档符号、格式化）
 │   ├── diagnostics.py    # 错误码登记与带上下文/关联位置的四段式诊断
@@ -374,7 +375,7 @@ ya-lang/
 | `ya test [路径]` | 运行 `*_test.ya`：有 `main` 按文件执行，无 `main` 逐个隔离执行 `test_` 函数并汇总失败 | ✅ v0.3（主干扩展） |
 | `ya repl` | 增量交互输入、多行输入与出错回滚 | ✅ v0.4 |
 | `ya lsp` | stdio LSP 服务（诊断、悬停、补全、签名提示、跳转、Code Action；主干补引用、重命名、文档符号、整篇格式化） | ✅ v0.7（主干增强） |
-| `ya fetch [--offline]` | 预拉取项目依赖到本地缓存；`--offline` 只用本地路径/本地芽圃与缓存 | ✅ v0.8 |
+| `ya fetch [--offline] [--locked] [--update]` | 预拉取项目依赖到本地缓存并写入/更新 `ya.lock`；`--offline` 只用本地路径/本地芽圃与缓存，`--locked` 只按锁文件安装且不改写，`--update` 忽略锁定版本重新解析 | ✅ v0.8（主干加锁文件与范围） |
 | `ya pack [--index 目录]` | 打包当前项目为 zip 并计算 sha256，可同步更新静态芽圃 `index.json` | ✅ v0.8 |
 
 ### 5.2 项目配置示例 `ya.toml`
@@ -391,9 +392,11 @@ entry = "src/main.ya"      # 程序入口文件
 url = "https://qianchengyuan.github.io/ya-lang/nursery/index.json"
 
 [dependencies]
-# 三种依赖写法：本地路径、本地芽圃目录/远程静态芽圃精确版本
+# 三种依赖写法：本地路径、本地芽圃目录/远程静态芽圃的精确版本或版本范围
 #   text_tools = { path = "../text_tools" }  # 本地路径
-#   num_stats = "0.1.0"                      # 本地芽圃/缓存；配置了 registry 时可远程拉取
+#   num_stats = "0.1.0"                      # 精确版本：本地芽圃/缓存；配置了 registry 时可远程拉取
+#   greet_plus = "^1.2.0"                    # 版本范围：取满足范围的最高版本（空格=同时满足，||=满足其一）
+# 解析结果由 `ya fetch` 写入项目根目录的 ya.lock（应与 ya.toml 一起提交）
 ```
 
 ### 5.3 生态配套（按优先级）
@@ -406,7 +409,7 @@ url = "https://qianchengyuan.github.io/ya-lang/nursery/index.json"
 | 浏览器交互页发布物 | `ya build` 生成 `.mjs` 与内联 HTML（`print`/`input` 命令行式交互，非按钮表单 GUI） | ✅ v0.5（主干校准说明） |
 | 在线演练场 | Pyodide 在浏览器本地运行同一编译器；支持镜像 URL、`YA_PYODIDE_BASE` 与本地 Pyodide 包离线部署 | ✅ v0.6（主干增强） |
 | 语言服务器 | 实时诊断、快速修复、悬停、模块/成员补全、参数签名提示与定义跳转（`ya lsp`） | ✅ v0.7（主干增强） |
-| 包仓库「芽圃」 | 静态 `index.json` + zip 按精确版本拉取与离线缓存、`ya fetch`/`ya pack` 已落地；上传、Web 搜索平台留待 v2.0 | ✅ v0.8（简化静态版） |
+| 包仓库「芽圃」 | 静态 `index.json` + zip 拉取与离线缓存、`ya fetch`/`ya pack` 已落地；主干补语义化版本范围与 `ya.lock` 可复现安装；上传、Web 搜索平台留待 v2.0 | ✅ v0.8（简化静态版，主干加范围与锁文件） |
 | 官方示例库 | 从猜数字到记账本、单词本，每份不超过 300 行 | 持续 |
 
 ---
@@ -431,6 +434,7 @@ url = "https://qianchengyuan.github.io/ya-lang/nursery/index.json"
 | 主干（未发布） | 未发版 | P2 机器可读诊断（`docs/REVIEW.md` 第 5、7 节） | `ya check [文件] --json` 输出结构化诊断（`version`/`ok`/`file`/`error_count`/`diagnostics`，每条含 `code`/`severity`/`message`/`hint`/`path`/`line`/`column`/`length`/`related`）；标准错误为空、退出码与文本模式一致；`E0001`/`E0002`/`E0003` 走同一结构；`tests/test_v14.py` 5 项回归 | CI 与编辑器可直接消费诊断；文本模式输出与退出码不变；全量 132 项 unittest 与 `tools/check_docs.py` 通过 |
 | 主干（未发布） | 未发版 | P2 文本拼接与 IO 扩展（`docs/REVIEW.md` 第 3、7 节） | 内建 `join_text(parts, sep)` 一次性拼接（`stdlib.text.join` / `stdlib.list.join_strings` 改为委托，告别循环 `+=` 的 O(n²)）；`print_err`（stderr）、`append_file`（追加写）、`env_get`（环境变量）、`exit(code)`（退出码取低 8 位，两端一致）；新增纯芽语言的 `stdlib.path`（`join`/`dirname`/`basename`/`extname`/`is_absolute`）；`tests/test_v15.py` 12 项双后端差分 | 拼文本不再需要手写循环；命令行程序能写 stderr、读环境变量、返回退出码；`tests/test_v15.py` 全过、全量 144 项 unittest 与 `ya fmt --check`（50 个文件）、`tools/check_docs.py` 通过 |
 | 主干（未发布） | 未发版 | P2 LSP 重构能力（`docs/REVIEW.md` 第 5、7 节） | `ya lsp` 新增 `textDocument/references`、`prepareRename` + `rename`、`documentSymbol`、`formatting`（复用 `ya fmt`，保留 CRLF，词法/语法错误不改文档）；覆盖局部变量/参数、函数、类型（含注解与 `impl` 头）、构造器（声明 + 调用 + 嵌套模式）、方法（接口/实现/实例调用）；补齐对 P1/P2 新语法（下标、复合赋值、嵌套模式、`sort`/`sort_by`、新 `for` 迭代类型、位运算与 `**`、新内建与 `stdlib.path`）的语义支持；`tests/test_v16.py` 21 项回归 | 编辑器内可完成「改名、找引用、查看符号大纲、保存即格式化」；`tests/test_v16.py` 全过、全量 165 项 unittest 与 `ya fmt --check`（50 个文件）、`tools/check_docs.py` 通过 |
+| 主干（未发布） | 未发版 | P2 依赖版本范围 + lockfile（`docs/REVIEW.md` 第 5、7 节） | 新增 `src/ya/versions.py`（语义化版本与范围：`^`/`~`/比较符/通配/空格与 `||` 组合，预发布默认不匹配）与 `src/ya/lock.py`（`ya.lock` 读写 + 包内容指纹）；`[dependencies]` 支持版本范围并按「本地芽圃目录 → 本地缓存 → 远程索引」取最高满足版本，纯版本号保持精确匹配；`ya fetch` 写入/更新 `ya.lock` 并校验指纹，新增 `--locked`（只按锁文件安装、不改写）与 `--update`（忽略锁定版本重新解析）；路径依赖按范围校验本地包版本；`tests/test_v17.py` 14 项回归 | 依赖可声明版本范围并可复现安装：锁定后新增更高版本不再被自动升级，`--locked` 在 CI 里按锁文件复现；`tests/test_v17.py` 全过、全量 179 项 unittest 与 `ya fmt --check`（50 个文件）、`tools/check_docs.py` 通过 |
 | 6 成树 | v2.0 | 真正长大 | Rust 重写或自举、字节码虚拟机或原生后端、并发与异步、外部接口 | 至少有一个真实项目用芽语言写成并持续维护 |
 
 **每个阶段的固定动作**：开始前写「本阶段只做这几件事」；结束时发一个能运行的小版本、更新一次更新日志、把新点子记进 `FUTURE.md`。
@@ -518,7 +522,7 @@ tests/
 
 1. **公开与反馈入口先行**：仓库公开到 GitHub，配置 issue 模板；找 3～5 位种子用户照 `docs/GETTING_STARTED.md` 独立走完 `ya new` → `ya run` → `ya build` → 浏览器打开，记录卡点与改进建议（v1.0 验收要求至少 10 位真实用户连续使用一个月并提交 3 条以上建议）。
 2. **先降试用门槛，再写重型工具**：✅ v0.6 已落地基于 Pyodide 的浏览器在线演练场原型（`site/playground.html` + GitHub Pages 自动发布），陌生人无需安装 Python 即可在网页里运行、检查、格式化与分享代码。后续继续打磨试用体验（如编辑器高亮、演练场与入门教程联动）。
-3. **按真实反馈补「可依赖」能力**：✅ v0.7 已基于现有 Python 前端落地最小语言服务器（`ya lsp`：实时诊断、悬停、补全、定义跳转）与零依赖 VS Code 客户端；✅ v0.8 已落地简化版静态芽圃（`index.json` + zip 按精确版本远程拉取、sha256 与防穿越安全校验、本地缓存离线复用、`ya fetch`/`ya pack` 命令与 GitHub Pages 官方示例芽圃）；✅ 主干已补齐内建 `HashMap`/`HashSet`、`trait`/`impl` 与用户自定义泛型、函数值/闭包及 `json`/`regex`/`time`/`args`/`path` 标准库；✅ 主干 P0 一致性修复、P1 表达力补齐、P2 数值运算补齐（位运算/移位/`**`/科学计数法字面量）、P2 机器可读诊断（`ya check --json`）、P2 文本拼接/IO 扩展（`join_text`、`print_err`、`append_file`、`env_get`、`exit`、`stdlib.path`）与 P2 LSP 重构能力（引用、重命名、文档符号、整篇格式化）均已落地（见 `docs/REVIEW.md`）。后续在 1.0 冻结前按 P2 继续打磨（接口动态分发、内建类型 `impl`、依赖版本范围等）；测试集按独立用例逐步扩展（当前 165 项，含 `test_v11.py` 10 项、`test_v12.py` 18 项、`test_v13.py` 13 项、`test_v15.py` 12 项双后端差分、`test_v14.py` 5 项 `ya check --json` 回归与 `test_v16.py` 21 项 LSP 回归），同时保持双后端逐字比对。
+3. **按真实反馈补「可依赖」能力**：✅ v0.7 已基于现有 Python 前端落地最小语言服务器（`ya lsp`：实时诊断、悬停、补全、定义跳转）与零依赖 VS Code 客户端；✅ v0.8 已落地简化版静态芽圃（`index.json` + zip 按精确版本远程拉取、sha256 与防穿越安全校验、本地缓存离线复用、`ya fetch`/`ya pack` 命令与 GitHub Pages 官方示例芽圃）；✅ 主干已补齐内建 `HashMap`/`HashSet`、`trait`/`impl` 与用户自定义泛型、函数值/闭包及 `json`/`regex`/`time`/`args`/`path` 标准库；✅ 主干 P0 一致性修复、P1 表达力补齐、P2 数值运算补齐（位运算/移位/`**`/科学计数法字面量）、P2 机器可读诊断（`ya check --json`）、P2 文本拼接/IO 扩展（`join_text`、`print_err`、`append_file`、`env_get`、`exit`、`stdlib.path`）、P2 LSP 重构能力（引用、重命名、文档符号、整篇格式化）与 P2 依赖版本范围 + lockfile（语义化版本范围、`ya.lock` 可复现安装、`ya fetch --locked/--update`）均已落地（见 `docs/REVIEW.md`）。后续在 1.0 冻结前按 P2 继续打磨（接口动态分发、内建类型 `impl`、REPL 历史与补全等）；测试集按独立用例逐步扩展（当前 179 项，含 `test_v11.py` 10 项、`test_v12.py` 18 项、`test_v13.py` 13 项、`test_v15.py` 12 项双后端差分、`test_v14.py` 5 项 `ya check --json` 回归、`test_v16.py` 21 项 LSP 回归与 `test_v17.py` 14 项版本范围与 lockfile 回归），同时保持双后端逐字比对。
 4. **冻结观察期**：功能齐备后发布 `v1.0-rc.1`，只修 bug 与文档歧义、不加特性，进入至少一个月的公开试用观察；达成第六节 v1.0 验收标准后再发布正式版。
 
 ---

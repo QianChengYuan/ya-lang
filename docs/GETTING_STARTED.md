@@ -282,9 +282,10 @@ fn main() {
 ```toml
 [dependencies]
 tools = { path = "../tools" }      # 本地包；也可以写成 tools = "0.1.0" 从本地芽圃目录查找
+text_tools = "^0.1.0"              # 版本范围：取满足范围的最高版本
 ```
 
-依赖包 `tools` 把源码放在 `src/` 下，入口项目里写 `use tools`（加载 `src/tools.ya`）或 `use tools.extra`（加载 `src/extra.ya`）。当前版本支持精确版本匹配：可配合本地芽圃目录或 `[registry].url` 远程拉取、本地缓存与离线 `ya fetch --offline`（完整规则见 README「远程依赖与芽圃」）；语义化版本范围留待后续版本。
+依赖包 `tools` 把源码放在 `src/` 下，入口项目里写 `use tools`（加载 `src/tools.ya`）或 `use tools.extra`（加载 `src/extra.ya`）。版本可以写精确版本号，也可以写语义化版本范围（`^1.2.0`、`~1.2`、`>=1.2.0 <2.0.0`、`1.x`、`*`，空格=同时满足、`||`=满足其一）；可配合本地芽圃目录或 `[registry].url` 远程拉取、本地缓存与离线 `ya fetch --offline`。`ya fetch` 会把解析结果写进项目根目录的 `ya.lock`，提交它就能让所有人装到同一批版本（`ya fetch --locked` 只按锁文件安装，`ya fetch --update` 重新解析到范围内最新版本）；完整规则见 README「远程依赖与芽圃」与 `docs/SPEC.md` §9。
 
 ## 接下来
 

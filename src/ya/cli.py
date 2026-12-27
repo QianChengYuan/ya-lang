@@ -70,8 +70,12 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("repl", help="交互式执行（v0.4）")
     sub.add_parser("lsp", help="启动语言服务器（stdio LSP，提供诊断、悬停、补全与跳转）")
 
-    p_fetch = sub.add_parser("fetch", help="解析并预拉取 ya.toml 中声明的项目依赖")
+    p_fetch = sub.add_parser("fetch", help="解析并预拉取 ya.toml 中声明的项目依赖（并写入 ya.lock）")
     p_fetch.add_argument("--offline", action="store_true", help="只检查本地路径/本地芽圃与缓存，不联网下载")
+    p_fetch.add_argument("--locked", action="store_true",
+                         help="只按 ya.lock 安装：锁文件缺失或与 ya.toml 不一致时报错，且不改写锁文件")
+    p_fetch.add_argument("--update", action="store_true",
+                         help="忽略 ya.lock 里锁定的版本，重新解析到范围内最新版本并更新锁文件")
 
     p_pack = sub.add_parser("pack", help="把当前项目打包为 zip（可选写入静态芽圃目录并更新 index.json）")
     p_pack.add_argument("--index", default=None, help="静态芽圃目录：复制 zip 到此目录并更新其中的 index.json")
@@ -332,11 +336,18 @@ def new_project(name: str) -> int:
     return 0
 
 
-def fetch_project(offline: bool = False) -> int:
-    from .project import find_project
+def fetch_project(offline: bool = False, locked: bool = False, update: bool = False) -> int:
+    from .lock import LOCK_NAME
+    from .project import find_project, verify_locked_dependencies, write_lock
 
+    if locked and update:
+        _print_project_error(ProjectError(
+            "E0003", "--locked 与 --update 不能同时使用",
+            "--locked 只按 ya.lock 安装，--update 重新解析并更新 ya.lock；二选一。",
+        ))
+        return 1
     try:
-        project = find_project(Path.cwd(), offline=offline)
+        project = find_project(Path.cwd(), offline=offline, locked=locked, update=update)
     except ProjectError as err:
         _print_project_error(err)
         return 1
@@ -350,10 +361,21 @@ def fetch_project(offline: bool = False) -> int:
     if not project.dependencies:
         print("当前项目没有声明 [dependencies] 依赖。")
         return 0
+    try:
+        verify_locked_dependencies(project)
+    except ProjectError as err:
+        _print_project_error(err)
+        return 1
     for name, dep in sorted(project.dependencies.items()):
         src_label = source_names.get(dep.source, dep.source)
-        print(f"已就绪：{name} {dep.version}（{src_label}）")
+        note = "，按 ya.lock 锁定" if dep.locked else ""
+        print(f"已就绪：{name} {dep.version}（{src_label}{note}）")
     print(f"依赖解析完成：{len(project.dependencies)} 个")
+    if locked:
+        print(f"已按 {LOCK_NAME} 锁定版本安装，未改写锁文件。")
+    else:
+        _, changed = write_lock(project)
+        print(f"已写入 {LOCK_NAME}（{len(project.dependencies)} 个依赖）" if changed else f"{LOCK_NAME} 无变化")
     return 0
 
 
@@ -550,7 +572,7 @@ def main(argv: list[str] | None = None) -> int:
         from .lsp import serve_stdio
         return serve_stdio()
     if args.command == "fetch":
-        return fetch_project(offline=args.offline)
+        return fetch_project(offline=args.offline, locked=args.locked, update=args.update)
     if args.command == "pack":
         return pack_project_cli(index_dir=args.index, out_dir=args.out)
 

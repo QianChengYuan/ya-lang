@@ -90,6 +90,20 @@ def _load_index(index_url: str) -> dict[str, Any]:
     return data
 
 
+def normalize_index_url(index: str) -> str:
+    """把索引地址规范化成可比较的形式（本地目录补上 index.json 后转成 file://）。"""
+    return _normalize_index_url(index)
+
+
+def list_versions(index: str, name: str) -> list[str]:
+    """列出索引里某个包的全部版本号（原始文本，不排序）。"""
+    index_url = _normalize_index_url(index)
+    versions = _load_index(index_url)["packages"].get(name)
+    if not isinstance(versions, dict):
+        return []
+    return [v for v in versions if isinstance(v, str)]
+
+
 def _read_pkg_meta(pkg_root: Path) -> tuple[str, str]:
     toml_path = pkg_root / "ya.toml"
     if not toml_path.is_file():

@@ -104,10 +104,15 @@ class Session:
     """一次编译所涉及的全部模块（入口 + 递归导入的模块）。"""
 
     def __init__(self, entry_path: Path | None = None,
-                 project: "Project | None" = None) -> None:
+                 project: "Project | None" = None,
+                 source_overrides: dict[Path, str] | None = None) -> None:
         self.by_path: dict[Path, Module] = {}
         self._compiled: set[Module] = set()
         self.project = project
+        # 允许调用方（如语言服务器）用内存中的未保存文本覆盖磁盘源码参与编译
+        self._source_overrides = {
+            Path(k).resolve(): v for k, v in (source_overrides or {}).items()
+        }
         self.entry: Module | None = None
         if entry_path is not None:
             self.entry = self._load(entry_path.resolve(), entry_path.stem, [])
@@ -130,7 +135,8 @@ class Session:
 
         try:
             display = path.name
-            source = read_source(path, display)
+            source = (self._source_overrides[path]
+                      if path in self._source_overrides else read_source(path, display))
             tokens = tokenize(source)
             program = parse(tokens)
         except CompileError as err:

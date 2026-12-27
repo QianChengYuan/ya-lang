@@ -1,14 +1,18 @@
 {
   "name": "ya-lang-highlight",
-  "displayName": "芽语言（Ya）语法高亮",
-  "description": "芽语言 .ya 文件的 TextMate 语法高亮与基础编辑配置",
-  "version": "0.6.3",
+  "displayName": "芽语言（Ya）语言支持",
+  "description": "芽语言 .ya 文件的语法高亮与语言服务器（实时报错、悬停、补全、跳转）",
+  "version": "0.7.0",
   "publisher": "ya-lang",
   "engines": {
     "vscode": "^1.80.0"
   },
   "categories": [
     "Programming Languages"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:ya"
   ],
   "contributes": {
     "languages": [
@@ -31,6 +35,16 @@
         "scopeName": "source.ya",
         "path": "./syntaxes/ya.tmLanguage.json"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "芽语言（Ya）",
+      "properties": {
+        "ya.serverCommand": {
+          "type": "string",
+          "default": "",
+          "description": "启动芽语言语言服务器的命令（留空时自动尝试 ya lsp，找不到则回退 python -m ya lsp）"
+        }
+      }
+    }
   }
 }

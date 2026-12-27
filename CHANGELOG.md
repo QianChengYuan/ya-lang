@@ -2,6 +2,21 @@
 
 本文件只记录「每个版本做了什么」，格式参照 Keep a Changelog 的简化版。
 
+## v0.7 —— 分枝（2026-12-27）
+
+**目标**：让编辑器真正懂芽语言——写代码时就能看到中文错误提示、类型签名与补全，为 v1.0「语言服务器」验收项提前落地核心能力。
+
+新增：
+
+- 语言服务器 `src/ya/lsp.py` 与 `ya lsp` 子命令：纯 Python 标准库实现 JSON-RPC 2.0 over stdio（LSP `Content-Length` 帧协议），不引入任何第三方依赖
+  - 实时诊断（`didOpen`/`didChange`/`didSave` 全量同步编译并发布 `textDocument/publishDiagnostics`）：诊断带错误码、四段式中文说明与「提示」修改建议，`range` 按 LSP UTF-16 坐标精确换算；修复后自动清除旧波浪线
+  - 悬停提示（`textDocument/hover`）：显示变量/参数类型与可变性、函数完整签名（参数名与返回类型）、枚举构造器与类型定义；支持中文标识符
+  - 跳转到定义（`textDocument/definition`）：支持本模块与跨模块（`use` 导入的兄弟文件）的函数、变量与类型声明跳转
+  - 自动补全（`textDocument/completion`）：22 个关键字、6 个内建函数、当前文件声明的名字与类型、导入模块名，以及输入 `.` 后按接收者类型给出字符串/列表/数值/布尔成员方法
+- `modules.Session` 新增可选 `source_overrides` 参数：允许用内存中未保存的文本替代磁盘文件参与编译（保持原路径与模块相对导入解析不变），**绝不覆盖用户磁盘文件**
+- VS Code 扩展升级：`package.json` 增加入口 `extension.js` 与 `onLanguage:ya` 激活事件；`extension.js` 为零 npm 依赖的手写 LSP stdio 客户端，自动优先调 `ya lsp`、未安装全局 `ya` 时回退 `python -m ya lsp` 并注入扩展目录的 `src/` 到 `PYTHONPATH`，同时支持 `ya.serverCommand` 自定义设置
+- 测试与文档：新增 `tests/test_v07.py`（端到端启动 `ya lsp` 子进程，覆盖握手、实时报错与修复清零、不覆盖磁盘文件、函数/中文变量悬停、本模块与跨模块跳转、关键字与成员补全、正常退出码 0）；README、PLAN 同步更新；版本号升至 `0.7.0`
+
 ## v0.6.3 —— 演练场终端布局重构（2026-12-27）
 
 - 在线演练场改为对称「左代码、右终端」双栏布局：移除原先放在左下角的独立「预填输入」文本框与长篇说明，改为紧贴右侧终端输出区下方的「输入队列」输入栏（输入回车或粘贴多行即拆分为队列项，可逐条删除或一键清空）

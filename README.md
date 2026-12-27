@@ -6,7 +6,7 @@
 
 芽语言是一门写给中文普通人的**静态强类型**编程语言：源码后缀 `.ya`，语法朴素，报错说人话，让人从第一行代码起就把「类型」这件事想清楚。
 
-**当前状态：v0.6 试种版——打开网页就能直接写并运行芽语言，无需安装。** 在线演练场原型（Pyodide 在浏览器本地运行同一套编译器与求值器）、`site/playground.html` 构建、GitHub Pages 自动发布就绪；线上体验地址：**https://qianchengyuan.github.io/ya-lang/playground.html**。v0.5 的 JavaScript 后端（`.mjs` + 内联 HTML）、`ya new` 项目骨架、`ya build` 发布物与本地依赖雏形继续可用。
+**当前状态：v0.7 分枝版——编辑器支持实时类型诊断、悬停签名与成员补全。** 新增语言服务器 `ya lsp`（纯标准库 LSP）与零 npm 依赖的 VS Code 客户端：未保存代码即可红波浪线提示中文错误与修改建议、悬停查看变量/函数类型、跳转定义、关键字/符号/成员方法补全；v0.6 的浏览器在线演练场（**https://qianchengyuan.github.io/ya-lang/playground.html**）与 v0.5 的 `ya build` 发布物继续可用。
 
 ## 在线演练场（免安装）
 
@@ -88,7 +88,8 @@ ya-lang/
 │   ├── repl.py           # 交互式 REPL（增量编译与求值）
 │   ├── js.py             # JavaScript 后端与浏览器 HTML 发布物（v0.5）
 │   ├── project.py        # ya.toml 项目配置、ya new 与依赖解析（v0.5）
-│   └── playground.py     # 在线演练场运行接口（v0.6）
+│   ├── playground.py     # 在线演练场运行接口（v0.6）
+│   └── lsp.py            # 语言服务器（LSP over stdio，v0.7）
 ├── tools/                # 文档网站生成器等开发工具
 │   ├── build_site.py     # 生成静态文档网站与在线演练场到 site/
 │   └── playground_page.py # 在线演练场自包含页面模板与内嵌数据
@@ -105,7 +106,9 @@ ya-lang/
 │   ├── test_v04.py       # v0.4 REPL 与文档网站测试
 │   ├── test_v05.py       # v0.5 JS 后端、HTML 发布物、项目与依赖测试
 │   ├── test_v06.py       # v0.6 在线演练场运行接口与自包含页面测试
+│   ├── test_v07.py       # v0.7 LSP 端到端协议测试
 │   └── ya/               # ya test 运行的 .ya 断言测试
+├── extension.js          # VS Code 语言服务器客户端（零 npm 依赖，v0.7）
 ├── pyproject.toml        # 打包与 ya 命令入口
 ├── CHANGELOG.md          # 更新日志
 ├── FUTURE.md             # 暂缓清单
@@ -137,14 +140,29 @@ ya-lang/
 | ✅ v0.3 | 展叶 | 标准库、工具链与入门教程齐备，陌生人半小时上手 |
 | ✅ v0.4 | 抽枝 | `ya repl` 可增量交互执行，文档三件套可一键生成为静态网站 |
 | ✅ v0.5 | 成苗 | 能把 `.ya` 编译成浏览器可直接运行的小工具 |
+| ✅ v0.6 | 试种 | 浏览器在线演练场免安装直接运行，GitHub Pages 自动发布 |
+| ✅ v0.7 | 分枝 | `ya lsp` 语言服务器与 VS Code 智能提示（诊断、悬停、补全、跳转） |
 | v1.0 | 立枝 | 语言规范冻结，10 位以上真实用户 |
 | v2.0 | 成树 | 有真实项目用它写成并持续维护 |
 
 完整路线图与验收标准见 [docs/PLAN.md](docs/PLAN.md) 第六节。
 
-## 编辑器高亮
+## 编辑器高亮与语言服务器（v0.7）
 
-仓库附带 VS Code 扩展清单（`package.json`、`language-configuration.json`、`syntaxes/ya.tmLanguage.json`），安装后即可高亮 `.ya` 文件。
+仓库根目录附带 VS Code 扩展清单（`package.json`、`extension.js`、`language-configuration.json`、`syntaxes/ya.tmLanguage.json`），同时提供**语法高亮与语言服务器**，且不需要 `npm install`（客户端直接通过标准输入输出 LSP 协议与服务器通信）。
+
+支持的语言服务器能力（`ya lsp` 子命令，标准 LSP over stdio）：
+
+- **实时诊断**：边打字边检查类型与语法（编译未保存的缓冲区内容，不覆盖磁盘文件），红波浪线展示错误码、中文说明与「提示：怎么改」；
+- **悬停提示**：悬停在变量、参数、函数或类型名上查看类型与函数签名（含中文标识符）；
+- **跳转到定义**：支持本文件与 `use` 导入兄弟模块中的函数/类型/变量跳转（F12 / Ctrl+点击）；
+- **自动补全**：关键字、内建函数、当前文件声明的名字、已导入模块名，以及输入 `.` 后的字符串/列表等成员方法补全。
+
+使用方式：
+
+- **VS Code 调试运行**：在 VS Code 中打开本仓库根目录，按 `F5` 启动「扩展开发宿主」，在新窗口里打开任意 `.ya` 文件即可体验。若本机没有全局 `ya` 命令（未 `pip install -e .`），扩展会自动回退使用 `python -m ya lsp` 并把本仓库的 `src/` 加入 `PYTHONPATH`。
+- **打包安装 `.vsix`**：安装 `vsce` 后执行 `npx @vscode/vsce package` 生成扩展包，在 VS Code 扩展面板「从 VSIX 安装」；也可在 VS Code 设置里用 `ya.serverCommand` 指定自定义语言服务器启动命令。
+- **其他编辑器**（Neovim / Helix 等）：将 `.ya` 文件的语言服务器命令配置为 `ya lsp`（或 `python -m ya lsp` 并设 `PYTHONPATH=src`），走标准 LSP 协议即可接入。
 
 ## 许可证
 

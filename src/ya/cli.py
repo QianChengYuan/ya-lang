@@ -63,6 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_test.add_argument("path", nargs="?", default="tests/ya",
                         help="测试目录（默认 tests/ya）")
     sub.add_parser("repl", help="交互式执行（v0.4）")
+    sub.add_parser("lsp", help="启动语言服务器（stdio LSP，提供诊断、悬停、补全与跳转）")
 
     return parser
 
@@ -332,6 +333,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "repl":
         from .repl import run_repl
         return run_repl()
+    if args.command == "lsp":
+        from .lsp import serve_stdio
+        return serve_stdio()
 
     print(f"ya {args.command}：未知命令。", file=sys.stderr)
     return 2

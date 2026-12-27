@@ -18,3 +18,6 @@ Thumbs.db
 *.log
 # ya test 生成的临时文件
 tests/ya/.tmp_io_test.txt
+
+# 文档网站生成物
+site/

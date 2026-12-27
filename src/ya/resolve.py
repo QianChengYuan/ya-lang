@@ -56,6 +56,9 @@ class _Resolver:
         self.module = module
         self.globals: dict[str, Sym] = {}
         self.scopes: list[dict[str, Sym]] = [self.globals]
+        for name, info in BUILTINS.items():
+            self.globals[name] = Sym(name, "builtin", Span(1, 1, 1), ty=info["ret"],
+                                     params=info["params"], arity=info["arity"])
 
     # ---- 基础 ----
 
@@ -103,9 +106,6 @@ class _Resolver:
     def resolve_program(self, program: N.Program, module: Any = None) -> None:
         if module is not None:
             self.module = module
-        for name, info in BUILTINS.items():
-            self.globals[name] = Sym(name, "builtin", Span(1, 1, 1), ty=info["ret"],
-                                     params=info["params"], arity=info["arity"])
 
         # 第一遍：登记全部类型、枚举构造器与函数
         for item in program.items:
@@ -125,6 +125,26 @@ class _Resolver:
         for item in program.items:
             if isinstance(item, N.FnDecl):
                 self._resolve_fn(item)
+
+    def resolve_item(self, item: Any) -> None:
+        """REPL 增量解析：按输入顺序登记并解析单个顶层条目。"""
+        if isinstance(item, N.TypeDecl):
+            self._register_type(item)
+            return
+        if isinstance(item, N.FnDecl):
+            sym = Sym(item.name, "fn", item.name_span, ty=item.ret or "Void",
+                      params=[p.type_name for p in item.params],
+                      arity=len(item.params), decl=item, pub=item.pub)
+            item.sym = sym
+            if self.module is not None:
+                self.module.functions[item.name] = sym
+            self._declare_global(sym, "函数")
+            self._resolve_fn(item)
+            return
+        if isinstance(item, N.UseDecl):
+            return
+        self.scopes = [self.globals]
+        self._resolve_stmt(item)
 
     def _register_type(self, td: N.TypeDecl) -> None:
         if td.name in self.globals:
@@ -415,6 +435,11 @@ class _Resolver:
                 self._resolve_expr(node.else_branch)
             return
         raise AssertionError(f"未处理的表达式节点：{type(node).__name__}")
+
+
+def new_resolver(module: Any = None) -> _Resolver:
+    """创建一个可跨多次输入复用的解析器（REPL 会话用）。"""
+    return _Resolver(module)
 
 
 def resolve(program: N.Program, module: Any = None) -> N.Program:

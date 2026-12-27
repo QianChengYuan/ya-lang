@@ -30,7 +30,6 @@ from .modules import compile_entry
 _PLANNED = {
     "build": "v0.5",
     "new": "v0.5",
-    "repl": "v0.4",
 }
 
 
@@ -212,6 +211,9 @@ def main(argv: list[str] | None = None) -> int:
             print("  提示：写成 ya check <文件名>，例如 ya check examples/01_hello.ya。", file=sys.stderr)
             return 2
         return check_file(args.file)
+    if args.command == "repl":
+        from .repl import run_repl
+        return run_repl()
 
     planned = _PLANNED.get(args.command, "后续版本")
     print(f"ya {args.command}：尚未实现（计划于 {planned} 推出）。", file=sys.stderr)

@@ -14,7 +14,7 @@ $env:PYTHONPATH = "src"; python -m ya --version
 PYTHONPATH=src python -m ya --version
 ```
 
-看到 `ya 0.3.0` 就成功了。也可以执行一次 `pip install -e .`，之后直接用 `ya` 命令。
+看到 `ya 0.4.0` 就成功了。也可以执行一次 `pip install -e .`，之后直接用 `ya` 命令。
 
 新建 `hello.ya`：
 
@@ -189,9 +189,30 @@ fn main() {
 
 把这类文件命名为 `xxx_test.ya` 放进 `tests/ya/`，`ya test` 就会自动运行它们。
 
+## 第 8 步：用 REPL 随手试一试（2 分钟）
+
+不想每次改文件再运行？在仓库根目录启动交互式解释器：
+
+```bash
+PYTHONPATH=src python -m ya repl
+```
+
+```text
+ya> let name = "小芽"
+ya> "你好，{name}"
+"你好，小芽"
+ya> fn double(n: Int) -> Int { n * 2 }
+ya> double(21)
+42
+ya> :quit
+```
+
+REPL 会记住你定义过的变量、函数、类型和 `use` 导入，函数里也能读写会话顶层的变量。输入出错只打印四段式报错，不会退出会话；多行输入会自动等待续行。输入 `:help` 可以查看 `:vars`、`:reset`、`:quit` 等命令。
+
 ## 接下来
 
 - 想看完整语言规则：[SPEC.md](SPEC.md)
 - 想查所有错误码：[ERRORS.md](ERRORS.md)
-- 想看真实项目示例：[examples/11_wordbook.ya](../examples/11_wordbook.ya)（交互式单词本）
-- 想参与开发：[PLAN.md](PLAN.md) 与 [SCOPE_v0.3.md](SCOPE_v0.3.md)
+- 想看真实项目示例：仓库里的 `examples/11_wordbook.ya`（交互式单词本）
+- 想参与开发：[PLAN.md](PLAN.md)；当前阶段的范围与实现笔记在仓库的 `docs/SCOPE_v0.4.md`
+- 想离线看文档网站：在仓库根目录运行 `python tools/build_site.py`，再用 `python -m http.server 8000 -d site` 预览

@@ -63,7 +63,8 @@ class _Interpreter:
     def __init__(self, out: TextIO, inp: TextIO) -> None:
         self.out = out
         self.inp = inp
-        self.env: dict[Sym, Any] = {}
+        self.globals: dict[Sym, Any] = {}
+        self.env: dict[Sym, Any] = self.globals
         self.functions: dict[str, Sym] = {}
         self.call_depth = 0
 
@@ -97,6 +98,38 @@ class _Interpreter:
                 "把 main 写成 fn main() { ... } 的形式；需要读输入可以用 input()。",
             )])
         self._call(main_sym, [], Span(1, 1, 1))
+
+    def run_item(self, item: Any) -> Any:
+        """REPL 模式：执行单个顶层条目，表达式语句返回它的值。"""
+        if isinstance(item, N.FnDecl):
+            if getattr(item, "sym", None) is not None:
+                self.functions[item.name] = item.sym
+            return VOID
+        if isinstance(item, (N.TypeDecl, N.UseDecl)):
+            return VOID
+        if isinstance(item, N.ExprStmt):
+            return self._eval_expr(item.expr)
+        if isinstance(item, N.Block):
+            return self._eval_block(item)
+        self._eval_stmt(item)
+        return VOID
+
+    def format_value(self, value: Any) -> str:
+        """REPL 展示值：文本带引号，其余与 print 的写法一致。"""
+        return self._to_text(value, quote=True)
+
+    def _load(self, sym: Sym) -> Any:
+        if sym in self.env:
+            return self.env[sym]
+        return self.globals[sym]
+
+    def _store(self, sym: Sym, value: Any) -> None:
+        if sym in self.env:
+            self.env[sym] = value
+        elif sym in self.globals:
+            self.globals[sym] = value
+        else:
+            self.env[sym] = value
 
     def _call(self, sym: Sym, args: list[Any], span: Span) -> Any:
         self.call_depth += 1
@@ -140,7 +173,7 @@ class _Interpreter:
             self.env[node.sym] = self._eval_expr(node.value)
             return
         if isinstance(node, N.Assign):
-            self.env[node.target.sym] = self._eval_expr(node.value)
+            self._store(node.target.sym, self._eval_expr(node.value))
             return
         if isinstance(node, N.ReturnStmt):
             val = self._eval_expr(node.value) if node.value is not None else VOID
@@ -195,7 +228,7 @@ class _Interpreter:
             if node.sym.kind == "ctor":
                 type_name = node.sym.owner.name if node.sym.owner is not None else node.sym.ty
                 return EnumValue(type_name, node.sym.variant, ())
-            return self.env[node.sym]
+            return self._load(node.sym)
         if isinstance(node, N.Unary):
             return self._eval_unary(node)
         if isinstance(node, N.Binary):
@@ -522,6 +555,13 @@ class _Interpreter:
                 return int(recv)  # 向 0 截断
             raise AssertionError(name)
         raise AssertionError(name)
+
+
+def new_interpreter(out: Optional[TextIO] = None,
+                    inp: Optional[TextIO] = None) -> _Interpreter:
+    """创建一个可跨多次输入复用的求值器（REPL 会话用）。"""
+    return _Interpreter(out if out is not None else sys.stdout,
+                        inp if inp is not None else sys.stdin)
 
 
 def evaluate(program: N.Program, out: Optional[TextIO] = None,

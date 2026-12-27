@@ -102,9 +102,12 @@ def read_source(path: Path, display: str, span: Span | None = None,
 class Session:
     """一次编译所涉及的全部模块（入口 + 递归导入的模块）。"""
 
-    def __init__(self, entry_path: Path) -> None:
+    def __init__(self, entry_path: Path | None = None) -> None:
         self.by_path: dict[Path, Module] = {}
-        self.entry = self._load(entry_path.resolve(), entry_path.stem, [])
+        self._compiled: set[Module] = set()
+        self.entry: Module | None = None
+        if entry_path is not None:
+            self.entry = self._load(entry_path.resolve(), entry_path.stem, [])
 
     def _fail(self, code: str, message: str, span: Span, hint: str = "",
               related: tuple[Related, ...] = ()) -> None:
@@ -140,41 +143,48 @@ class Session:
 
         next_stack = stack + [path]
         for item in program.items:
-            if not isinstance(item, N.UseDecl):
-                continue
-            candidates = [path.parent.joinpath(*item.path).with_suffix(".ya"),
-                          Path.cwd().joinpath(*item.path).with_suffix(".ya"),
-                          Path(__file__).resolve().parents[2].joinpath(*item.path).with_suffix(".ya")]
-            entry = getattr(self, "entry", None)
-            if entry is not None:
-                candidates.append(entry.path.parent.joinpath(*item.path).with_suffix(".ya"))
-            target = next((c for c in candidates if c.is_file()), candidates[0])
-            use_alias = item.path[-1]
-            if use_alias in module.imports:
-                first = next(
-                    (u for u in program.items
-                     if isinstance(u, N.UseDecl) and u.path[-1] == use_alias),
-                    None,
-                )
-                related = (Related(first.path_span, f"之前在这里导入了「{use_alias}」"),) if first else ()
-                self._fail("E0605", f"导入的模块名「{use_alias}」重复了", item.path_span,
-                           "同一个文件里不能有两条 use 导入同名模块；给它们起不同的目录名。",
-                           related)
-            if not target.is_file():
-                self._fail("E0601", f"找不到要导入的模块「{'.'.join(item.path)}」",
-                           item.path_span,
-                           f"在当前文件所在目录或工作目录下补上 {Path(*item.path).with_suffix('.ya')} 这个文件，或检查 use 的路径。")
-            try:
-                imported = self._load(target.resolve(), use_alias, next_stack)
-            except CompileError as err:
-                if err.diagnostics and err.diagnostics[0].code == "E0603":
-                    # 把循环导入的位置指向实际的 use 语句
-                    err.diagnostics[0] = dataclasses.replace(
-                        err.diagnostics[0], span=item.path_span,
-                    )
-                raise
-            module.imports[use_alias] = imported
+            if isinstance(item, N.UseDecl):
+                self._load_use_item(module, item, next_stack)
         return module
+
+    def _load_use_item(self, module: Module, item: N.UseDecl,
+                       stack: list[Path]) -> Module:
+        """解析一条 use 并加载被导入模块；供正常编译与 REPL 增量导入共用。"""
+        candidates = [
+            module.path.parent.joinpath(*item.path).with_suffix(".ya"),
+            Path.cwd().joinpath(*item.path).with_suffix(".ya"),
+            Path(__file__).resolve().parents[2].joinpath(*item.path).with_suffix(".ya"),
+        ]
+        if self.entry is not None:
+            candidates.append(self.entry.path.parent.joinpath(*item.path).with_suffix(".ya"))
+        target = next((c for c in candidates if c.is_file()), candidates[0])
+        use_alias = item.path[-1]
+        if use_alias in module.imports:
+            first = next(
+                (u for u in module.program.items
+                 if isinstance(u, N.UseDecl) and u.path[-1] == use_alias),
+                None,
+            )
+            related = (Related(first.path_span, f"之前在这里导入了「{use_alias}」"),) if first else ()
+            self._fail("E0605", f"导入的模块名「{use_alias}」重复了", item.path_span,
+                       "同一个文件里不能有两条 use 导入同名模块；给它们起不同的目录名。",
+                       related)
+        if not target.is_file():
+            shown = "/".join(item.path) + ".ya"
+            self._fail("E0601", f"找不到要导入的模块「{'.'.join(item.path)}」",
+                       item.path_span,
+                       f"在当前文件所在目录或工作目录下补上 {shown} 这个文件，或检查 use 的路径。")
+        try:
+            imported = self._load(target.resolve(), use_alias, stack)
+        except CompileError as err:
+            if err.diagnostics and err.diagnostics[0].code == "E0603":
+                # 把循环导入的位置指向实际的 use 语句
+                err.diagnostics[0] = dataclasses.replace(
+                    err.diagnostics[0], span=item.path_span,
+                )
+            raise
+        module.imports[use_alias] = imported
+        return imported
 
     # ---- 跨模块查询 ----
 
@@ -200,8 +210,7 @@ class Session:
                 return alias + "." + ti.name
         return ti.name
 
-    def compile(self):
-        """按依赖顺序对全部模块做名称解析与类型检查，返回入口模块。"""
+    def _compile_roots(self, roots: list[Module]) -> None:
         from .check import check as type_check
         from .diagnostics import attach_source
         from .resolve import resolve as name_resolve
@@ -217,18 +226,46 @@ class Session:
                 visit(imp)
             order.append(m)
 
-        visit(self.entry)
+        for root in roots:
+            visit(root)
         for m in order:
+            if m in self._compiled:
+                continue
             try:
                 name_resolve(m.program, m)
             except CompileError as err:
                 raise attach_source(err, m.display, m.source)
-        for m in order:
             try:
                 type_check(m.program, m)
             except CompileError as err:
                 raise attach_source(err, m.display, m.source)
+            self._compiled.add(m)
+
+    def compile(self) -> Module:
+        """按依赖顺序对全部模块做名称解析与类型检查，返回入口模块。"""
+        if self.entry is None:
+            raise AssertionError("Session 没有入口模块")
+        self._compile_roots([self.entry])
         return self.entry
+
+
+def load_import(session: Session, module: Module, item: N.UseDecl) -> Module:
+    """REPL 增量导入：加载并编译 use 的模块；失败时回滚模块缓存与导入表。"""
+    before_paths = set(session.by_path)
+    before_compiled = set(session._compiled)
+    before_imports = dict(module.imports)
+    try:
+        imported = session._load_use_item(module, item, [])
+        session._compile_roots([imported])
+    except Exception:
+        module.imports.clear()
+        module.imports.update(before_imports)
+        for path in set(session.by_path) - before_paths:
+            del session.by_path[path]
+        session._compiled.clear()
+        session._compiled.update(before_compiled)
+        raise
+    return module.imports[item.path[-1]]
 
 
 def compile_entry(path: Path):

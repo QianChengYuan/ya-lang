@@ -2,6 +2,27 @@
 
 本文件只记录「每个版本做了什么」，格式参照 Keep a Changelog 的简化版。
 
+## v0.4 —— 抽枝（2026-12-27）
+
+**目标**：用起来更顺手，文档拿得出手。在终端里逐行试语言，在浏览器里读三件套。
+
+新增：
+
+- `ya repl` 交互式解释器：增量名称解析、类型检查与求值，跨输入保留变量、函数、类型与 `use` 导入；函数体可读写会话顶层变量
+- REPL 单条输入先整体解析、检查，全部通过才执行；编译或运行时错误打印四段式诊断并回滚本次输入，不退出会话
+- REPL 支持多行输入（括号未闭合或行尾为运算符/关键字时自动续行）、表达式结果回显（文本带引号）、`:help`/`:h`、`:vars`/`:v`、`:reset`、`:quit`/`:q` 命令；管道输入不打印提示符与欢迎语
+- 新增错误码 E0206「return 只能写在函数里」（REPL 顶层触发）；修复 E0601 提示在 Windows 下显示反斜杠路径的问题
+- 文档网站生成器 `tools/build_site.py`：零依赖把 `docs/GETTING_STARTED.md`、`SPEC.md`、`ERRORS.md`、`PLAN.md` 生成为静态 HTML，带首页、本页目录、响应式样式与 `.md` 链接改写；默认输出到 `site/`
+- 新增 `docs/SCOPE_v0.4.md`、`tests/test_v04.py`（REPL 状态持久化、多行、回滚、导入、命令与站点构建）；CI 增加文档网站构建检查；版本号升至 0.4.0
+
+已验证：
+
+- `PYTHONPATH=src python -m unittest discover -s tests -v` 全绿（含 v0.4 新增测试与黄金用例逐字比对）
+- `ya fmt --check examples stdlib tests/ya` 全绿；`ya test` 通过 1 / 1；`examples/*.ya` 与 `stdlib/*.ya` 检查通过
+- `python tools/build_site.py` 生成 `site/`（首页 + 4 篇文档 + 样式表），页面链接与表格正确
+
+本文件只记录「每个版本做了什么」，格式参照 Keep a Changelog 的简化版。
+
 ## v0.3 —— 展叶（2026-12-27）
 
 **目标**：用起来趁手。标准库、工具链与上手文档齐备，陌生人照教程半小时能写出并运行第一个程序。

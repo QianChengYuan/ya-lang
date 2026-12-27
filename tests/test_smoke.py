@@ -35,7 +35,7 @@ class CliSmokeTest(unittest.TestCase):
     def test_version(self) -> None:
         result = _run("--version")
         self.assertEqual(result.returncode, 0)
-        self.assertIn("ya 0.3.0", result.stdout)
+        self.assertIn("ya 0.4.0", result.stdout)
 
     def test_help(self) -> None:
         result = _run("--help")

@@ -111,6 +111,35 @@ class _Parser:
                               "用 fn 开头定义函数；声明类型用 type，导入模块用 use。")
         return N.Program(Span(1, 1, 1), items)
 
+    def parse_repl_program(self) -> N.Program:
+        """REPL 模式：顶层除了 fn/type/use，还能直接写语句与表达式。"""
+        items: list = []
+        while not self.at("EOF"):
+            if self.at_kw("use"):
+                items.append(self.parse_use())
+            elif self.at_kw("pub"):
+                self.advance()
+                if self.at_kw("fn"):
+                    fn = self.parse_fn()
+                    fn.pub = True
+                    items.append(fn)
+                elif self.at_kw("type"):
+                    td = self.parse_type()
+                    td.pub = True
+                    items.append(td)
+                else:
+                    self.error_at(self.cur(), "E0203", "pub 后面只能跟 fn 或 type",
+                                  "写成 pub fn 名字(...) { ... } 或 pub type 名字 = ... 的形式。")
+            elif self.at_kw("fn"):
+                items.append(self.parse_fn())
+            elif self.at_kw("type"):
+                items.append(self.parse_type())
+            else:
+                stmt = self.parse_stmt()
+                if stmt is not None:
+                    items.append(stmt)
+        return N.Program(Span(1, 1, 1), items)
+
     def parse_use(self) -> N.UseDecl:
         kw = self.advance()  # use
         first = self._expect_name("模块名")
@@ -603,3 +632,8 @@ class _Parser:
 def parse(tokens: list[Token]) -> N.Program:
     """把 Token 列表解析为语法树。遇到错误抛出 CompileError。"""
     return _Parser(tokens).parse_program()
+
+
+def parse_repl(tokens: list[Token]) -> N.Program:
+    """REPL 模式解析：允许顶层直接写 let/var/赋值/表达式等语句。"""
+    return _Parser(tokens).parse_repl_program()

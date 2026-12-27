@@ -32,3 +32,5 @@ jobs:
         run: ya fmt --check examples stdlib tests/ya
       - name: 标准库断言测试
         run: ya test
+      - name: 构建文档网站
+        run: python tools/build_site.py --out _site

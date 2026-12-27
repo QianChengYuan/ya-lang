@@ -4,7 +4,7 @@
 
 芽语言是一门写给中文普通人的**静态强类型**编程语言：源码后缀 `.ya`，语法朴素，报错说人话，让人从第一行代码起就把「类型」这件事想清楚。
 
-**当前状态：v0.3 展叶版——标准库与工具链齐备。** 六个标准库模块、`ya check`/`ya fmt`/`ya test`、VS Code 语法高亮与半小时入门教程均已就位；`examples/11_wordbook.ya` 是一个 240 行的交互式单词本。
+**当前状态：v0.4 抽枝版——交互式 REPL 与文档网站就绪。** 六个标准库模块、`ya check`/`ya fmt`/`ya test`/`ya repl`、VS Code 语法高亮、半小时入门教程与一键生成的文档网站均已就位；`examples/11_wordbook.ya` 是一个 240 行的交互式单词本。
 
 ## 快速开始（开发期）
 
@@ -17,6 +17,7 @@ PYTHONPATH=src python -m ya run examples/11_wordbook.ya
 PYTHONPATH=src python -m ya check examples/05_shapes.ya
 PYTHONPATH=src python -m ya fmt --check examples stdlib
 PYTHONPATH=src python -m ya test
+PYTHONPATH=src python -m ya repl            # 交互式 REPL，输入 :help 查看命令
 PYTHONPATH=src python -m ya --version
 PYTHONPATH=src python -m ya --help
 
@@ -32,6 +33,13 @@ PYTHONPATH=src python -m unittest discover -s tests -v
 
 > 后续执行 `pip install -e .` 后，可以直接使用 `ya` 命令（由 `pyproject.toml` 的脚本入口提供）。
 
+本地生成并预览文档网站：
+
+```bash
+python tools/build_site.py          # 输出到 site/
+python -m http.server 8000 -d site  # 浏览器打开 http://localhost:8000
+```
+
 ## 目录结构
 
 ```
@@ -40,6 +48,7 @@ ya-lang/
 │   ├── PLAN.md           # 开发方案
 │   ├── SCOPE_v0.2.md     # v0.2 范围与实现笔记
 │   ├── SCOPE_v0.3.md     # v0.3 范围与实现笔记
+│   ├── SCOPE_v0.4.md     # v0.4 范围与实现笔记
 │   ├── GETTING_STARTED.md # 半小时入门教程
 │   ├── SPEC.md           # 语言规范（草案）
 │   └── ERRORS.md         # 错误码手册
@@ -56,7 +65,10 @@ ya-lang/
 │   ├── diagnostics.py    # 错误码与诊断信息
 │   ├── types.py          # canonical 类型字符串工具
 │   ├── modules.py        # 模块加载与跨模块名字表
-│   └── fmt.py            # 代码格式化器
+│   ├── fmt.py            # 代码格式化器
+│   └── repl.py           # 交互式 REPL（增量编译与求值）
+├── tools/                # 文档网站生成器等开发工具
+│   └── build_site.py     # 生成静态文档网站到 site/
 ├── stdlib/               # 六个用 .ya 写成的标准库模块
 ├── syntaxes/             # VS Code TextMate 语法规则
 ├── examples/             # 10 个以上可直接运行的 .ya 程序
@@ -66,6 +78,7 @@ ya-lang/
 │   ├── test_smoke.py     # 命令行冒烟测试
 │   ├── test_v02.py       # v0.2 错误码与模块补充测试
 │   ├── test_v03.py       # v0.3 格式化与标准库测试
+│   ├── test_v04.py       # v0.4 REPL 与文档网站测试
 │   └── ya/               # ya test 运行的 .ya 断言测试
 ├── pyproject.toml        # 打包与 ya 命令入口
 ├── CHANGELOG.md          # 更新日志
@@ -84,6 +97,7 @@ ya-lang/
 | [CHANGELOG.md](CHANGELOG.md) | 每个版本做了什么 |
 | [docs/SCOPE_v0.2.md](docs/SCOPE_v0.2.md) | v0.2 范围、语法决定与实现笔记 |
 | [docs/SCOPE_v0.3.md](docs/SCOPE_v0.3.md) | v0.3 范围与实现笔记 |
+| [docs/SCOPE_v0.4.md](docs/SCOPE_v0.4.md) | v0.4 范围与实现笔记 |
 | [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md) | 半小时入门教程 |
 
 ## 路线图一瞥
@@ -94,6 +108,7 @@ ya-lang/
 | ✅ v0.1 | 破土 | 跑通阶乘与猜数字；类型错误在运行前被中文报错拦下 |
 | ✅ v0.2 | 抽芽 | 能用它写出一个 200 行的命令行小程序（单词本） |
 | ✅ v0.3 | 展叶 | 标准库、工具链与入门教程齐备，陌生人半小时上手 |
+| ✅ v0.4 | 抽枝 | `ya repl` 可增量交互执行，文档三件套可一键生成为静态网站 |
 | v0.5 | 成苗 | 能把 `.ya` 编译成浏览器可直接运行的小工具 |
 | v1.0 | 立枝 | 语言规范冻结，10 位以上真实用户 |
 | v2.0 | 成树 | 有真实项目用它写成并持续维护 |

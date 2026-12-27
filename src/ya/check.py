@@ -99,6 +99,7 @@ class _Checker:
         self.ret: str = "Void"          # 当前函数的返回类型
         self.fn_name: str = ""
         self.fn_decl: Any = None
+        self.in_function: bool = False
 
     # ---- 工具 ----
 
@@ -176,6 +177,22 @@ class _Checker:
             if isinstance(item, N.FnDecl):
                 self._check_fn(item)
 
+    def check_item(self, item: Any) -> str:
+        """REPL 增量检查：检查单个顶层条目，返回它的类型（语句为 Void）。"""
+        if isinstance(item, N.TypeDecl):
+            self._check_type_decl(item)
+            return "Void"
+        if isinstance(item, N.FnDecl):
+            self._check_fn(item)
+            return "Void"
+        if isinstance(item, N.UseDecl):
+            return "Void"
+        self.ret = "Void"
+        self.fn_name = ""
+        self.fn_decl = None
+        self.in_function = False
+        return self._check_stmt(item, is_last=True, value=False)
+
     def _check_type_decl(self, td: N.TypeDecl) -> None:
         for f in td.fields:
             self.decl_type(f[2], f[3])
@@ -187,6 +204,7 @@ class _Checker:
         self.ret = fn.ret or "Void"
         self.fn_name = fn.name
         self.fn_decl = fn
+        self.in_function = True
         params: list[str] = []
         for i, p in enumerate(fn.params):
             canonical = self.decl_type(p.type_name, p.type_span)
@@ -318,6 +336,11 @@ class _Checker:
         node.ty = "Void"
 
     def _check_return(self, node: N.ReturnStmt) -> None:
+        if not self.in_function:
+            self.fail(
+                "E0206", "return 只能写在函数里", node.span,
+                "REPL 里直接写要算的表达式；要在函数里提前返回，先用 fn 定义函数，再在函数体里写 return。",
+            )
         if node.value is None:
             if self.ret != "Void":
                 self.fail(
@@ -799,6 +822,11 @@ class _Checker:
                 "让所有分支都算出同一种类型的值，例如两边都是整数或两边都是文本。",
             )
         return a
+
+
+def new_checker(module: Any = None) -> _Checker:
+    """创建一个可跨多次输入复用的类型检查器（REPL 会话用）。"""
+    return _Checker(module)
 
 
 def check(program: N.Program, module: Any = None) -> N.Program:

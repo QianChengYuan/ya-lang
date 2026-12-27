@@ -1,0 +1,7 @@
+错误[E0403]  005_immutable_assign.ya:6:5
+   5 |     let score = 60
+     |         ^^^^^ 「score」在这里用 let 声明
+   6 |     score = 100
+     |     ^^^^^ 「score」是用 let 声明的，不能重新赋值
+
+  提示：要修改它，把声明改成 var score = ...；不需要修改就换个新名字。

@@ -1,0 +1,10 @@
+# 004_missing_return.ya —— 反例：函数声明返回 Int，函数体却没有算出值
+# 期望：E0305
+
+fn double(n: Int) -> Int {
+    print(n)
+}
+
+fn main() {
+    print(double(3))
+}

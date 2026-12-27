@@ -1,0 +1,5 @@
+错误[E0401]  003_undefined_name.ya:6:11
+   6 |     print(totl)
+     |           ^^^^ 名字「totl」还没有声明
+
+  提示：是不是想写「total」？检查一下拼写。

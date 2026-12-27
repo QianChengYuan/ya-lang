@@ -1,0 +1,8 @@
+# 005_immutable_assign.ya —— 反例：给 let 声明的变量重新赋值
+# 期望：E0403，并提示改用 var
+
+fn main() {
+    let score = 60
+    score = 100
+    print(score)
+}

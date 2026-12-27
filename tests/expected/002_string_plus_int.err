@@ -1,0 +1,5 @@
+错误[E0301]  002_string_plus_int.ya:6:23
+   6 |     let total = count + 1
+     |                       ^ String 和 Int 不能直接做 + 运算
+
+  提示：芽语言不允许隐式转换：把其中一个先转成另一边的类型，例如整数转小数写 n.to_float()，小数转整数写 x.to_int()。

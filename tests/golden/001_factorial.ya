@@ -1,0 +1,16 @@
+# 001_factorial.ya —— 正例：递归阶乘与文本插值
+# 期望：正常输出 1! 到 5!
+
+fn factorial(n: Int) -> Int {
+    if n <= 1 {
+        1
+    } else {
+        n * factorial(n - 1)
+    }
+}
+
+fn main() {
+    for n in 1..=5 {
+        print("{n}! = {factorial(n)}")
+    }
+}

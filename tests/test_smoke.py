@@ -1,4 +1,4 @@
-"""冒烟测试：验证项目骨架可用。
+"""冒烟测试：验证项目骨架与 v0.1 基本可用。
 
 运行方式（在仓库根目录）：
     python -m unittest discover -s tests -v
@@ -16,15 +16,18 @@ ROOT = Path(__file__).resolve().parents[1]
 SRC = ROOT / "src"
 
 
-def _run(*args: str) -> subprocess.CompletedProcess[str]:
+def _run(*args: str, stdin: str = "") -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
     env["PYTHONPATH"] = str(SRC) + os.pathsep + env.get("PYTHONPATH", "")
+    env["PYTHONIOENCODING"] = "utf-8"
     return subprocess.run(
         [sys.executable, "-m", "ya", *args],
         capture_output=True,
         text=True,
         encoding="utf-8",
         env=env,
+        cwd=ROOT,
+        input=stdin,
     )
 
 
@@ -32,7 +35,7 @@ class CliSmokeTest(unittest.TestCase):
     def test_version(self) -> None:
         result = _run("--version")
         self.assertEqual(result.returncode, 0)
-        self.assertIn("ya 0.0.1", result.stdout)
+        self.assertIn("ya 0.1.0", result.stdout)
 
     def test_help(self) -> None:
         result = _run("--help")
@@ -40,11 +43,22 @@ class CliSmokeTest(unittest.TestCase):
         for name in ("run", "check", "build", "new", "fmt", "test", "repl"):
             self.assertIn(name, result.stdout)
 
-    def test_run_is_stubbed_with_planned_version(self) -> None:
+    def test_run_hello(self) -> None:
         result = _run("run", "examples/01_hello.ya")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "你好，世界！\n")
+        self.assertEqual(result.stderr, "")
+
+    def test_other_commands_are_stubbed(self) -> None:
+        result = _run("check", "examples/01_hello.ya")
         self.assertEqual(result.returncode, 3)
         self.assertIn("尚未实现", result.stderr)
-        self.assertIn("v0.1", result.stderr)
+        self.assertIn("v0.2", result.stderr)
+
+    def test_missing_file_is_friendly(self) -> None:
+        result = _run("run", "examples/no_such_file.ya")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("找不到文件", result.stderr)
 
 
 class LayoutSmokeTest(unittest.TestCase):

@@ -1,0 +1,7 @@
+# 003_undefined_name.ya —— 反例：使用了没声明的名字
+# 期望：E0401，并提示最接近的正确名字
+
+fn main() {
+    let total = 10
+    print(totl)
+}

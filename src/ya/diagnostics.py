@@ -3,13 +3,15 @@
 设计约定（见 docs/PLAN.md 3.5 与 docs/ERRORS.md）：
 
 - 每条报错必须包含四段：错误码、位置、人话描述、修改建议；
-- 错误码按大类分段：E01 词法、E02 语法、E03 类型、E04 名称、E05 穷尽性、E06 模块。
+- 错误码按大类分段：
+    E01xx 词法   E02xx 语法   E03xx 类型
+    E04xx 名称   E05xx 穷尽性  E06xx 模块   E07xx 运行时
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
+import unicodedata
+from dataclasses import dataclass, field
 
 # 错误码分段
 LEXICAL = "E01"
@@ -18,43 +20,127 @@ TYPE = "E03"
 NAME = "E04"
 EXHAUSTIVENESS = "E05"
 MODULE = "E06"
+RUNTIME = "E07"
 
 
 @dataclass(frozen=True)
 class Span:
-    """源码位置：行、列均从 1 开始。"""
+    """源码位置：行、列均从 1 开始，length 为占用的字符数。"""
 
     line: int
     column: int
+    length: int = 1
+
+
+@dataclass(frozen=True)
+class Related:
+    """报错里顺带指出的另一处位置（例如「这个值的类型是 String」）。"""
+
+    span: Span
+    label: str
 
 
 @dataclass(frozen=True)
 class Diagnostic:
     """一条面向用户的报错。"""
 
-    code: str          # 例如 "E0301"
-    span: Span         # 出错位置
-    message: str       # 人话描述：错在哪
-    hint: str = ""     # 修改建议：怎么改
+    code: str                      # 错误码，例如 "E0301"
+    message: str                   # 人话描述：错在哪（显示在 ^^^^ 后面）
+    span: Span                     # 主要出错位置
+    hint: str = ""                 # 修改建议：怎么改
+    related: tuple[Related, ...] = field(default_factory=tuple)
 
 
-# 已登记的错误码（详见 docs/ERRORS.md）。
-#
-# 注意：以下是「错误码登记表」的初始草稿，具体编号可在实现各阶段时调整；
-# 一旦某个错误码写入测试快照，就不应再改动其含义。
+class YaError(Exception):
+    """芽语言所有面向用户的错误的基类，携带一条或多条诊断。"""
+
+    def __init__(self, diagnostics: list[Diagnostic] | tuple[Diagnostic, ...]):
+        self.diagnostics = list(diagnostics)
+        super().__init__("; ".join(d.message for d in self.diagnostics))
+
+
+class CompileError(YaError):
+    """编译期错误（词法、语法、名称、类型）。"""
+
+
+class RuntimeFault(YaError):
+    """运行期错误（除零、溢出、转换失败等）。只有一个诊断。"""
+
+    def __init__(self, diagnostic: Diagnostic):
+        super().__init__([diagnostic])
+
+
+# 错误码登记表。写进测试快照后不得再改含义。
 ERROR_CODES: dict[str, str] = {
+    # E01xx 词法
     "E0101": "遇到无法识别的字符",
+    "E0102": "文本没有闭合引号",
+    "E0103": "数字字面量写法不合法或超出范围",
+    "E0104": "无法识别的转义写法",
+    "E0105": "字符串插值里的 { 没有配对的 }",
+    "E0106": "文本里的花括号 { } 是插值符号，不能单独出现",
+    # E02xx 语法
     "E0201": "缺少语句或表达式",
     "E0202": "括号或花括号不匹配",
-    "E0301": "类型不匹配（例如文本与整数相加）",
-    "E0302": "函数调用参数数量或类型不对",
+    "E0203": "这里出现了意外的内容",
+    "E0204": "关键字不能用作名字",
+    "E0205": "这项语法在当前版本尚未支持（计划在后续版本推出）",
+    # E03xx 类型
+    "E0301": "类型不匹配",
+    "E0302": "函数调用的参数不对",
+    "E0303": "条件必须是 Bool",
+    "E0304": "未知的类型名",
+    "E0305": "函数声明了返回类型，但没给出返回值",
+    "E0306": "函数没有声明返回类型，却算出了一个值",
+    "E0307": "区间只能用在 for 循环里",
+    "E0308": "这个类型上没有这个方法",
+    # E04xx 名称与作用域
     "E0401": "使用了未声明的名字",
     "E0402": "同一作用域内名字重复声明",
-    "E0501": "match 没有覆盖所有情况",
-    "E0601": "找不到要导入的模块",
+    "E0403": "给不可变变量重新赋值",
+    # E07xx 运行时
+    "E0701": "除数为 0",
+    "E0702": "整数运算溢出",
+    "E0703": "文本转数字失败",
+    "E0704": "程序等待输入，但输入已经结束",
 }
 
 
 def describe(code: str) -> str:
     """返回错误码对应的中文说明；未登记时返回「未登记的错误码」。"""
     return ERROR_CODES.get(code, "未登记的错误码")
+
+
+def display_width(text: str) -> int:
+    """按终端显示宽度计算字符串宽度：中日韩全角字符占 2 列，其余占 1 列。"""
+    width = 0
+    for ch in text:
+        if unicodedata.east_asian_width(ch) in ("W", "F"):
+            width += 2
+        else:
+            width += 1
+    return width
+
+
+def render(diag: Diagnostic, path: str, source: str) -> str:
+    """把一条诊断渲染成四段式文本：错误码+位置、代码片段、描述、修改建议。"""
+    lines = source.splitlines()
+    entries: list[tuple[Span, str]] = [(diag.span, diag.message)]
+    entries.extend((r.span, r.label) for r in diag.related)
+    entries.sort(key=lambda e: (e[0].line, e[0].column))
+
+    gutter = max(2, max(len(str(sp.line)) for sp, _ in entries))
+    out = [f"错误[{diag.code}]  {path}:{diag.span.line}:{diag.span.column}"]
+
+    for span, label in entries:
+        text = lines[span.line - 1] if 1 <= span.line <= len(lines) else ""
+        out.append(f"  {str(span.line).rjust(gutter)} | {text}")
+        pad = display_width(text[: span.column - 1]) if text else 0
+        fragment = text[span.column - 1 : span.column - 1 + max(1, span.length)]
+        width = max(1, display_width(fragment))
+        out.append(f"  {' ' * gutter} | {' ' * pad}{'^' * width} {label}")
+
+    if diag.hint:
+        out.append("")
+        out.append(f"  提示：{diag.hint}")
+    return "\n".join(out)

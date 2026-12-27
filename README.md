@@ -4,7 +4,7 @@
 
 芽语言是一门写给中文普通人的**静态强类型**编程语言：源码后缀 `.ya`，语法朴素，报错说人话，让人从第一行代码起就把「类型」这件事想清楚。
 
-**当前状态：v0.0 项目骨架已就位，编译器尚未实现。** 第一个可运行版本 v0.1 的目标是跑通 `print("你好，世界")`、阶乘与猜数字。
+**当前状态：v0.1 破土版——可以运行基础程序了。** `ya run` 已能编译并运行 `examples/01_hello.ya`、`02_factorial`、`03_sum`、`04_even_odd`、`08_guess_number`、`10_mixed_names`；`match`、枚举、列表、`Option`/`Result` 等计划在 v0.2 推出。
 
 ## 快速开始（开发期）
 
@@ -12,17 +12,18 @@
 
 ```bash
 # bash / Git Bash
+PYTHONPATH=src python -m ya run examples/01_hello.ya
 PYTHONPATH=src python -m ya --version
 PYTHONPATH=src python -m ya --help
 
 # Windows PowerShell
-# $env:PYTHONPATH = "src"; python -m ya --version
+# $env:PYTHONPATH = "src"; python -m ya run examples/01_hello.ya
 ```
 
-运行冒烟测试：
+运行测试：
 
 ```bash
-python -m unittest discover -s tests -v
+PYTHONPATH=src python -m unittest discover -s tests -v
 ```
 
 > 后续执行 `pip install -e .` 后，可以直接使用 `ya` 命令（由 `pyproject.toml` 的脚本入口提供）。
@@ -73,7 +74,7 @@ ya-lang/
 | 版本 | 目标 | 一句话验收 |
 | ---- | ---- | ---------- |
 | v0.0 | 定方向 | 方案定稿、仓库就位、示例与规范初稿 |
-| v0.1 | 破土 | 跑通阶乘与猜数字；类型错误在运行前被中文报错拦下 |
+| ✅ v0.1 | 破土 | 跑通阶乘与猜数字；类型错误在运行前被中文报错拦下 |
 | v0.2 | 抽芽 | 能用它写出一个 200 行的命令行小程序 |
 | v0.3 | 展叶 | 陌生人照文档半小时写出第一个程序 |
 | v0.5 | 成苗 | 能把 `.ya` 编译成浏览器可直接运行的小工具 |

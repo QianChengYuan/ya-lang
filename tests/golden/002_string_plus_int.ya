@@ -1,0 +1,8 @@
+# 002_string_plus_int.ya —— 反例：文本和整数不能直接相加
+# 期望：E0301 类型不匹配，在运行前被拦下
+
+fn main() {
+    let count = "三"
+    let total = count + 1
+    print(total)
+}

@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import unicodedata
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 # 错误码分段
 LEXICAL = "E01"
@@ -38,6 +38,8 @@ class Related:
 
     span: Span
     label: str
+    path: str = ""            # 关联位置来自其他模块时的显示路径
+    source: str = ""          # 关联位置来自其他模块时的源码
 
 
 @dataclass(frozen=True)
@@ -49,6 +51,8 @@ class Diagnostic:
     span: Span                     # 主要出错位置
     hint: str = ""                 # 修改建议：怎么改
     related: tuple[Related, ...] = field(default_factory=tuple)
+    path: str = ""                 # 出错所在模块的显示路径（多模块时用于选中源码）
+    source: str = ""               # 出错所在模块的源码
 
 
 class YaError(Exception):
@@ -94,15 +98,30 @@ ERROR_CODES: dict[str, str] = {
     "E0306": "函数没有声明返回类型，却算出了一个值",
     "E0307": "区间只能用在 for 循环里",
     "E0308": "这个类型上没有这个方法",
+    "E0309": "无法推导类型，需要显式标注",
+    "E0310": "列表元素类型不一致",
+    "E0311": "这个类型上没有这个字段",
+    "E0312": "模式不属于被匹配的枚举类型",
     # E04xx 名称与作用域
     "E0401": "使用了未声明的名字",
     "E0402": "同一作用域内名字重复声明",
     "E0403": "给不可变变量重新赋值",
+    # E05xx 穷尽性
+    "E0501": "match 没有覆盖所有情况",
+    "E0502": "match 分支重复或不可达",
+    "E0503": "match 目前只支持枚举、Option、Result",
+    # E06xx 模块
+    "E0601": "找不到要导入的模块",
+    "E0602": "名字在模块里没有公开",
+    "E0603": "模块循环导入",
+    "E0604": "模块里没有这个名字",
+    "E0605": "导入的模块名冲突",
     # E07xx 运行时
     "E0701": "除数为 0",
     "E0702": "整数运算溢出",
     "E0703": "文本转数字失败",
     "E0704": "程序等待输入，但输入已经结束",
+    "E0705": "列表下标越界",
 }
 
 
@@ -122,18 +141,35 @@ def display_width(text: str) -> int:
     return width
 
 
+def attach_source(err: YaError, path: str, source: str) -> YaError:
+    """给异常里的每条诊断补上所属模块的路径与源码（已填的不覆盖）。"""
+    err.diagnostics = [
+        d if d.path else replace(d, path=path, source=source)
+        for d in err.diagnostics
+    ]
+    return err
+
+
 def render(diag: Diagnostic, path: str, source: str) -> str:
     """把一条诊断渲染成四段式文本：错误码+位置、代码片段、描述、修改建议。"""
+    path = diag.path or path
+    source = diag.source or source
     lines = source.splitlines()
-    entries: list[tuple[Span, str]] = [(diag.span, diag.message)]
-    entries.extend((r.span, r.label) for r in diag.related)
+    entries: list[tuple[Span, str, str, str]] = [
+        (diag.span, diag.message, path, source)
+    ]
+    entries.extend((r.span, r.label, r.path or path, r.source or source)
+                   for r in diag.related)
     entries.sort(key=lambda e: (e[0].line, e[0].column))
 
-    gutter = max(2, max(len(str(sp.line)) for sp, _ in entries))
+    gutter = max(2, max(len(str(sp.line)) for sp, _, _, _ in entries))
     out = [f"错误[{diag.code}]  {path}:{diag.span.line}:{diag.span.column}"]
 
-    for span, label in entries:
-        text = lines[span.line - 1] if 1 <= span.line <= len(lines) else ""
+    for span, label, e_path, e_source in entries:
+        e_lines = e_source.splitlines()
+        text = e_lines[span.line - 1] if 1 <= span.line <= len(e_lines) else ""
+        if e_path != path and e_path:
+            out.append(f"  ── {e_path}:{span.line}:{span.column}")
         out.append(f"  {str(span.line).rjust(gutter)} | {text}")
         pad = display_width(text[: span.column - 1]) if text else 0
         fragment = text[span.column - 1 : span.column - 1 + max(1, span.length)]

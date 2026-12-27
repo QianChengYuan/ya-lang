@@ -1,0 +1,10 @@
+# 013_non_exhaustive_match.ya —— 漏掉一个分支
+type Color = | Red | Green | Blue
+
+fn main() {
+    let c = Red
+    match c {
+        Red => print("红")
+        Green => print("绿")
+    }
+}

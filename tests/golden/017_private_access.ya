@@ -1,0 +1,6 @@
+# 017_private_access.ya —— 访问模块里没有 pub 的函数
+use utils.helper
+
+fn main() {
+    print(helper.secret())
+}

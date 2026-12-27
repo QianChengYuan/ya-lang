@@ -1,0 +1,21 @@
+# 009_result_match.ya —— Result<T, E> 与 Ok/Err
+fn divide(a: Int, b: Int) -> Result<Int, String> {
+    if b == 0 {
+        return Err("除数不能为 0")
+    }
+    Ok(a / b)
+}
+
+fn show(a: Int, b: Int) {
+    match divide(a, b) {
+        Ok(result) => print("{a} / {b} = {result}")
+        Err(reason) => print("{a} / {b} 出错了：{reason}")
+    }
+}
+
+fn main() {
+    show(10, 2)
+    show(7, 0)
+    let r: Result<Int, String> = divide(9, 3)
+    print("结果值：{r}")
+}

@@ -1,0 +1,239 @@
+# 11_wordbook.ya —— 交互式单词本（v0.2 验收小程序）
+# 考察点：记录、枚举、match、Option/Result、列表、半开区间、循环与输入
+# 用法：ya run examples/11_wordbook.ya
+# 菜单选项：1 背单词 2 查单词 3 加单词 4 删单词 5 看统计 0 退出
+
+type Word = {
+    word: String,
+    meaning: String,
+    review: Int
+}
+
+type Summary = {
+    total: Int,
+    practiced: Int
+}
+
+# 按单词名查找，找不到时用 Option 表达，而不是返回空值
+fn find_word(words: List<Word>, name: String) -> Option<Word> {
+    for w in words {
+        if w.word == name {
+            return Some(w)
+        }
+    }
+    None
+}
+
+# 按序号查找，供背单词和统计使用
+fn word_at(words: List<Word>, index: Int) -> Option<Word> {
+    if index < 0 or index >= words.len() {
+        None
+    } else {
+        Some(words.get(index))
+    }
+}
+
+# 加一个新单词；重名时返回 Err 说明原因
+fn add_word(words: List<Word>, name: String, meaning: String) -> Result<List<Word>, String> {
+    if name == "" {
+        Err("单词不能为空")
+    } else {
+        if meaning == "" {
+            Err("释义不能为空")
+        } else {
+            match find_word(words, name) {
+                Some(_) => Err("「{name}」已经在单词本里了")
+                None => {
+                    let fresh = Word(word: name, meaning: meaning, review: 0)
+                    words.push(fresh)
+                    Ok(words)
+                }
+            }
+        }
+    }
+}
+
+# 删除一个单词；保留其余单词的顺序
+fn remove_word(words: List<Word>, name: String) -> Result<List<Word>, String> {
+    var found = false
+    var kept: List<Word> = []
+    for w in words {
+        if w.word == name {
+            found = true
+        } else {
+            kept.push(w)
+        }
+    }
+    if found {
+        Ok(kept)
+    } else {
+        Err("单词本里没有「{name}」")
+    }
+}
+
+# 更新某个单词的复习次数：记录不可变，因此造一条新记录替换原位置
+fn update_review(words: List<Word>, index: Int, times: Int) -> List<Word> {
+    var result: List<Word> = []
+    for i in 0..words.len() {
+        let old = words.get(i)
+        if i == index {
+            let fresh = Word(word: old.word, meaning: old.meaning, review: times)
+            result.push(fresh)
+        } else {
+            result.push(old)
+        }
+    }
+    result
+}
+
+# 统计：一共多少个单词、多少个字已经练过
+fn summarize(words: List<Word>) -> Summary {
+    var practiced = 0
+    for w in words {
+        if w.review > 0 {
+            practiced = practiced + 1
+        }
+    }
+    Summary(total: words.len(), practiced: practiced)
+}
+
+fn show_list(words: List<Word>) {
+    if words.len() == 0 {
+        print("单词本还是空的，先按 3 加一个词吧。")
+    } else {
+        print("=== 全部单词（共 {words.len()} 个）===")
+        for i in 0..words.len() {
+            let w = words.get(i)
+            print("{i + 1}. {w.word} —— {w.meaning}（复习 {w.review} 次）")
+        }
+    }
+}
+
+fn show_one(words: List<Word>) {
+    print("要查哪个单词？")
+    let name = input()
+    match find_word(words, name) {
+        Some(w) => print("{w.word}：{w.meaning}，已经复习 {w.review} 次。")
+        None => print("没找到「{name}」，可以按 3 把它加进来。")
+    }
+}
+
+# 逐个提问，答对就增加复习次数；返回更新后的单词本
+fn practice(words: List<Word>) -> List<Word> {
+    if words.len() == 0 {
+        print("没有单词可背，先按 3 加词吧。")
+        return words
+    }
+    var current = words
+    var right = 0
+    print("=== 开始背单词（共 {words.len()} 个）===")
+    for i in 0..words.len() {
+        let w = current.get(i)
+        print("第 {i + 1} 个：{w.word} 是什么意思？")
+        let answer = input()
+        if answer == w.meaning {
+            print("答对了！")
+            right = right + 1
+            current = update_review(current, i, w.review + 1)
+        } else {
+            print("答错了，正确答案是：{w.meaning}")
+        }
+    }
+    print("本轮答对 {right} / {words.len()} 个。")
+    current
+}
+
+fn add_flow(words: List<Word>) -> List<Word> {
+    print("请输入新单词：")
+    let name = input()
+    print("请输入释义：")
+    let meaning = input()
+    match add_word(words, name, meaning) {
+        Ok(updated) => {
+            print("已加入「{name}」。")
+            updated
+        }
+        Err(reason) => {
+            print("没加成功：{reason}")
+            words
+        }
+    }
+}
+
+fn remove_flow(words: List<Word>) -> List<Word> {
+    print("要删除哪个单词？")
+    let name = input()
+    match remove_word(words, name) {
+        Ok(kept) => {
+            print("已删除「{name}」。")
+            kept
+        }
+        Err(reason) => {
+            print("没删掉：{reason}")
+            words
+        }
+    }
+}
+
+fn show_stats(words: List<Word>) {
+    let s = summarize(words)
+    print("=== 学习统计 ===")
+    print("单词总数：{s.total}")
+    print("练过的词：{s.practiced}")
+    if s.total > 0 {
+        print("全部复习次数：{total_reviews(words)}")
+    } else {
+        print("还没有可统计的数据。")
+    }
+}
+
+fn total_reviews(words: List<Word>) -> Int {
+    var sum = 0
+    for w in words {
+        sum = sum + w.review
+    }
+    sum
+}
+
+fn menu() {
+    print("")
+    print("===== 芽语言单词本 =====")
+    print("1 背单词   2 查单词   3 加单词")
+    print("4 删单词   5 看统计   0 退出")
+    print("请输入编号：")
+}
+
+fn main() {
+    var words: List<Word> = []
+    print("欢迎使用芽语言单词本！先加几个单词，再来背吧。")
+    while true {
+        menu()
+        let choice = input()
+        if choice == "1" {
+            words = practice(words)
+        } else {
+            if choice == "2" {
+                show_one(words)
+            } else {
+                if choice == "3" {
+                    words = add_flow(words)
+                } else {
+                    if choice == "4" {
+                        words = remove_flow(words)
+                    } else {
+                        if choice == "5" {
+                            show_stats(words)
+                        } else {
+                            if choice == "0" {
+                                print("再见，下次继续发芽！")
+                                return
+                            } else {
+                                print("没有这个选项，请输入 0 到 5 的数字。")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

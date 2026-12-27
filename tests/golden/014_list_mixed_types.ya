@@ -1,0 +1,5 @@
+# 014_list_mixed_types.ya —— 列表元素类型不一致
+fn main() {
+    let xs = [1, 2, "三"]
+    print(xs)
+}

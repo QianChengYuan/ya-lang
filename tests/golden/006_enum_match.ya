@@ -1,0 +1,20 @@
+# 006_enum_match.ya —— 枚举与穷尽 match（含通配分支）
+type Shape =
+    | Circle(radius: Float)
+    | Rect(width: Float, height: Float)
+    | Point
+
+fn describe(shape: Shape) -> String {
+    match shape {
+        Circle(r) => "圆，半径 {r}"
+        Rect(w, h) => "矩形，{w} × {h}"
+        _ => "一个点"
+    }
+}
+
+fn main() {
+    let shapes = [Circle(2.0), Rect(3.0, 4.0), Point]
+    for s in shapes {
+        print(describe(s))
+    }
+}

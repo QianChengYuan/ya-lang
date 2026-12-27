@@ -1,0 +1,5 @@
+错误[E0309]  019_none_without_annotation.ya:3:13
+   3 |     let x = None
+     |             ^^^^ None 的类型无法推导，需要显式标注
+
+  提示：给变量、参数或函数返回值标注 Option<T>，例如 let x: Option<Int> = None。

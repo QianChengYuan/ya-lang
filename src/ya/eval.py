@@ -1,6 +1,6 @@
 """阶段 6：后端——树遍历求值器（evaluator）。
 
-输入：类型检查后的语法树（v0.1 直接按语法树求值；降级为 IR 的计划在后续版本落地）
+输入：类型检查后的语法树（降级为 IR 的计划在后续版本落地）
 输出：程序运行结果，标准输出写到 out
 
 v0.1 定死的边界语义（对应 docs/SPEC.md 的 Q1、Q6、Q7）：
@@ -10,11 +10,17 @@ v0.1 定死的边界语义（对应 docs/SPEC.md 的 Q1、Q6、Q7）：
 - 字符串插值里 {表达式} 的结果转成文本后插入；
 - 文本长度按字符数计（len）；Float 转 Int 时向 0 截断；
 - 文本转数字失败报 E0703；input() 在输入结束时用尽报 E0704。
+
+v0.2 新增：
+- 列表是可增长的 Python list（let 绑定不可变 ≠ 列表内容不可变）；
+- 枚举值 EnumValue、记录值 RecordValue，match 按分支取字段；
+- 列表下标越界（含负数）报 E0705；半开区间 a..b 不含终点。
 """
 
 from __future__ import annotations
 
 import sys
+from dataclasses import dataclass, field
 from typing import Any, Optional, TextIO
 
 from . import nodes as N
@@ -25,6 +31,23 @@ INT_MIN = -(2 ** 63)
 INT_MAX = 2 ** 63 - 1
 
 VOID = object()  # 「没有值」的单例
+
+
+@dataclass(frozen=True)
+class EnumValue:
+    """一个枚举构造出来的值：Option / Result / 用户枚举。"""
+
+    type_name: str
+    variant: str
+    fields: tuple[Any, ...] = ()
+
+
+@dataclass
+class RecordValue:
+    """一个记录值。"""
+
+    type_name: str
+    fields: dict[str, Any] = field(default_factory=dict)
 
 
 class _Return(Exception):
@@ -44,14 +67,19 @@ class _Interpreter:
 
     # ---- 运行时错误 ----
 
-    def fault(self, code: str, message: str, span: Span, hint: str = "") -> None:
-        raise RuntimeFault(Diagnostic(code, message, span, hint))
+    def fault(self, code: str, message: str, span: Span, hint: str = "",
+              node: Any = None) -> None:
+        mod = getattr(node, "module", None) if node is not None else None
+        diag = Diagnostic(code, message, span, hint,
+                          path=getattr(mod, "display", ""),
+                          source=getattr(mod, "source", ""))
+        raise RuntimeFault(diag)
 
     # ---- 入口 ----
 
     def run_program(self, program: N.Program) -> None:
         for fn in program.items:
-            if getattr(fn, "sym", None) is not None:
+            if isinstance(fn, N.FnDecl) and getattr(fn, "sym", None) is not None:
                 self.functions[fn.name] = fn.sym
         main_sym = self.functions.get("main")
         if main_sym is None:
@@ -123,13 +151,22 @@ class _Interpreter:
                     raise
             return
         if isinstance(node, N.ForRangeStmt):
-            rng: N.RangeExpr = node.iterable
-            start = self._eval_expr(rng.start)
-            end = self._eval_expr(rng.end)
-            if end == INT_MAX and start <= end:
-                self.fault("E0702", "for 的区间终点是 Int 的最大值，无法再多算一次", rng.span,
-                           "把终点改小一点；要数到最大值可以先数到 最大值 - 1 再单独处理最后一步。")
-            for v in range(start, end + 1):
+            iterable = node.iterable
+            if isinstance(iterable, N.RangeExpr):
+                start = self._eval_expr(iterable.start)
+                end = self._eval_expr(iterable.end)
+                if iterable.inclusive:
+                    if end == INT_MAX and start <= end:
+                        self.fault("E0702", "for 的区间终点是 Int 的最大值，无法再多算一次",
+                                   iterable.span,
+                                   "把终点改小一点；要数到最大值可以先数到 最大值 - 1 再单独处理最后一步。",
+                                   iterable)
+                    values = range(start, end + 1)
+                else:
+                    values = range(start, end)
+            else:
+                values = list(self._eval_expr(iterable))
+            for v in values:
                 self.env[node.var.sym] = v
                 self._eval_block(node.body, new_frame=False)
             return
@@ -153,6 +190,9 @@ class _Interpreter:
         if isinstance(node, N.StringLit):
             return self._eval_string(node)
         if isinstance(node, N.VarRef):
+            if node.sym.kind == "ctor":
+                type_name = node.sym.owner.name if node.sym.owner is not None else node.sym.ty
+                return EnumValue(type_name, node.sym.variant, ())
             return self.env[node.sym]
         if isinstance(node, N.Unary):
             return self._eval_unary(node)
@@ -162,6 +202,8 @@ class _Interpreter:
             return self._eval_call(node)
         if isinstance(node, N.MethodCall):
             return self._eval_method(node)
+        if isinstance(node, N.Block):
+            return self._eval_block(node)
         if isinstance(node, N.IfExpr):
             if self._truth(self._eval_expr(node.cond)):
                 return self._eval_block(node.then_block)
@@ -171,7 +213,44 @@ class _Interpreter:
             if isinstance(branch, N.Block):
                 return self._eval_block(branch)
             return self._eval_expr(branch)
+        if isinstance(node, N.ListLit):
+            return [self._eval_expr(item) for item in node.items]
+        if isinstance(node, N.ConstructExpr):
+            owner = "Option" if node.ctor in ("Some", "None") else "Result"
+            return EnumValue(owner, node.ctor, tuple(self._eval_expr(a) for a in node.args))
+        if isinstance(node, N.RecordLit):
+            return RecordValue(node.type_info.name if node.type_info else node.type_name,
+                               {fname: self._eval_expr(value) for fname, _, value in node.fields})
+        if isinstance(node, N.FieldAccess):
+            rec = self._eval_expr(node.receiver)
+            if isinstance(rec, RecordValue) and node.name in rec.fields:
+                return rec.fields[node.name]
+            self.fault("E0311", f"这个值上没有字段「{node.name}」", node.name_span,
+                       "检查记录类型里声明了哪些字段。", node)
+        if isinstance(node, N.MatchExpr):
+            return self._eval_match(node)
         raise AssertionError(f"未处理的表达式节点：{type(node).__name__}")
+
+    def _eval_match(self, node: N.MatchExpr) -> Any:
+        scrut = self._eval_expr(node.scrutinee)
+        if not isinstance(scrut, EnumValue):
+            self.fault("E0503", "match 只能作用在枚举值上", node.scrutinee.span,
+                       "检查被匹配的值的类型。", node)
+        arm = next((a for a in node.arms if a.pattern_name == scrut.variant), None)
+        if arm is None:
+            arm = next((a for a in node.arms if a.pattern_name == "_"), None)
+        if arm is None:
+            self.fault("E0501", f"match 没有覆盖「{scrut.variant}」分支", node.span,
+                       "补上这个分支，或在最后写一个 _ => ...。", node)
+        added: list[Sym] = []
+        try:
+            for b, v in zip(arm.bindings, scrut.fields):
+                self.env[b.sym] = v
+                added.append(b.sym)
+            return self._eval_expr(arm.body)
+        finally:
+            for s in added:
+                self.env.pop(s, None)
 
     def _truth(self, value: Any) -> bool:
         return bool(value)
@@ -185,41 +264,55 @@ class _Interpreter:
                 value = self._eval_expr(part[1])
                 if value is VOID:
                     self.fault("E0301", "字符串插值里的表达式没有算出值", part[2],
-                               "插值里要写一个能算出结果的表达式。")
+                               "插值里要写一个能算出结果的表达式。", node)
                 chunks.append(self._to_text(value))
         return "".join(chunks)
 
-    def _to_text(self, value: Any) -> str:
+    def _to_text(self, value: Any, quote: bool = False) -> str:
         if isinstance(value, bool):
             return "true" if value else "false"
         if isinstance(value, str):
-            return value
+            return f'"{value}"' if quote else value
         if isinstance(value, float):
             if value == int(value) and abs(value) < 1e16:
                 return f"{value:.1f}"
             return repr(value)
+        if isinstance(value, list):
+            return "[" + ", ".join(self._to_text(v, quote=True) for v in value) + "]"
+        if isinstance(value, EnumValue):
+            if not value.fields:
+                return value.variant
+            inner = ", ".join(self._to_text(v, quote=True) for v in value.fields)
+            return f"{value.variant}({inner})"
+        if isinstance(value, RecordValue):
+            inner = ", ".join(f"{k}: {self._to_text(v, quote=True)}"
+                              for k, v in value.fields.items())
+            return f"{value.type_name}({inner})"
+        if value is VOID:
+            return "无返回值"
         return str(value)
 
     def _eval_unary(self, node: N.Unary) -> Any:
         if node.op == "-":
             v = self._eval_expr(node.operand)
             if isinstance(v, int) and not isinstance(v, bool) and v == INT_MIN:
-                self._overflow(node.span, "取负")
+                self._overflow(node.span, "取负", node)
             return -v
         if node.op == "not":
             return not self._truth(self._eval_expr(node.operand))
         raise AssertionError(node.op)
 
-    def _overflow(self, span: Span, what: str) -> None:
+    def _overflow(self, span: Span, what: str, node: Any = None) -> None:
         self.fault(
             "E0702", f"整数运算溢出：{what}的结果超出了 Int 的范围",
             span,
             "Int 是 64 位有符号整数（约 -9.2e18 到 9.2e18）；缩小数值，或者改用 Float（小数）。",
+            node,
         )
 
-    def _check_range(self, value: int, span: Span, what: str) -> int:
+    def _check_range(self, value: int, span: Span, what: str, node: Any = None) -> int:
         if value < INT_MIN or value > INT_MAX:
-            self._overflow(span, what)
+            self._overflow(span, what, node)
         return value
 
     def _eval_binary(self, node: N.Binary) -> Any:
@@ -244,29 +337,30 @@ class _Interpreter:
                 return left + right
             if isinstance(left, float):
                 return left + right
-            return self._check_range(left + right, node.span, "加法")
+            return self._check_range(left + right, node.span, "加法", node)
         if op == "-":
             if isinstance(left, float):
                 return left - right
-            return self._check_range(left - right, node.span, "减法")
+            return self._check_range(left - right, node.span, "减法", node)
         if op == "*":
             if isinstance(left, float):
                 return left * right
-            return self._check_range(left * right, node.span, "乘法")
+            return self._check_range(left * right, node.span, "乘法", node)
         if op == "/":
             if right == 0 or right == 0.0:
                 self.fault("E0701", "除数不能为 0", node.span,
-                           "在做除法前先检查除数是不是 0，例如用 if b == 0 { ... } 单独处理。")
+                           "在做除法前先检查除数是不是 0，例如用 if b == 0 { ... } 单独处理。",
+                           node)
             if isinstance(left, float):
                 return left / right
             q = abs(left) // abs(right)
             if (left < 0) != (right < 0):
                 q = -q
-            return self._check_range(q, node.span, "除法")
+            return self._check_range(q, node.span, "除法", node)
         if op == "%":
             if right == 0:
                 self.fault("E0701", "除数不能为 0，取余也一样", node.span,
-                           "做取余前先检查除数是不是 0。")
+                           "做取余前先检查除数是不是 0。", node)
             r = abs(left) % abs(right)
             if left < 0:
                 r = -r
@@ -286,26 +380,48 @@ class _Interpreter:
         raise AssertionError(op)
 
     def _eval_call(self, node: N.Call) -> Any:
-        sym: Sym = node.sym
-        args = [self._eval_expr(a) for a in node.args]
+        return self._eval_invocation(node.sym, node.name, node.args, node.span)
+
+    def _eval_invocation(self, sym: Sym, name: str,
+                         args: list[N.Node], span: Span) -> Any:
+        values = [self._eval_expr(a) for a in args]
         if sym.kind == "builtin":
             if sym.name == "print":
-                text = " ".join(self._to_text(a) for a in args)
+                text = " ".join(self._to_text(a) for a in values)
                 self.out.write(text + "\n")
                 return VOID
             if sym.name == "input":
                 line = self.inp.readline()
                 if line == "":
-                    self.fault("E0704", "程序在等待输入，但输入已经结束了", node.span,
+                    self.fault("E0704", "程序在等待输入，但输入已经结束了", span,
                                "确认运行时提供了足够的输入，或者用重定向把输入文件传给 ya run。")
                 return line.rstrip("\r\n")
             raise AssertionError(sym.name)
-        return self._call(sym, args, node.span)
+        if sym.kind == "ctor":
+            type_name = sym.owner.name if sym.owner is not None else sym.ty
+            return EnumValue(type_name, name, tuple(values))
+        return self._call(sym, values, span)
 
     def _eval_method(self, node: N.MethodCall) -> Any:
+        if getattr(node, "sym", None) is not None:
+            return self._eval_invocation(node.sym, node.name, node.args, node.span)
         recv = self._eval_expr(node.receiver)
         name = node.name
         span = node.name_span
+        if isinstance(recv, list):
+            if name == "len":
+                return len(recv)
+            if name == "get":
+                idx = self._eval_expr(node.args[0])
+                if idx < 0 or idx >= len(recv):
+                    self.fault("E0705",
+                               f"列表下标 {idx} 越界了，列表一共有 {len(recv)} 个元素（下标 0 到 {len(recv) - 1}）",
+                               span, "检查下标范围，或用 len() 先确认列表长度。", node)
+                return recv[idx]
+            if name == "push":
+                recv.append(self._eval_expr(node.args[0]))
+                return VOID
+            raise AssertionError(name)
         if name == "to_string":
             return self._to_text(recv)
         if isinstance(recv, bool):
@@ -319,7 +435,8 @@ class _Interpreter:
                 return float(text)
             except ValueError:
                 self.fault("E0703", f"没法把文本「{recv}」转成小数 Float", span,
-                           '确认文本里写的是一个数，例如 "3.14".to_float()；空文本和带字母的文本都转不了。')
+                           '确认文本里写的是一个数，例如 "3.14".to_float()；空文本和带字母的文本都转不了。',
+                           node)
         if name == "to_int":
             if isinstance(recv, float):
                 return int(recv)  # 向 0 截断
@@ -327,19 +444,22 @@ class _Interpreter:
             body = text[1:] if text[:1] in "+-" else text
             if not body.isdigit() or not body.isascii():
                 self.fault("E0703", f"没法把文本「{recv}」转成整数 Int", span,
-                           '确认文本里写的是一个整数，例如 "42".to_int()；带小数点或字母都转不了。')
+                           '确认文本里写的是一个整数，例如 "42".to_int()；带小数点或字母都转不了。',
+                           node)
             value = int(text)
             if value < INT_MIN or value > INT_MAX:
                 self.fault("E0703", f"文本「{recv}」超出了 Int 的范围", span,
-                           "Int 是 64 位有符号整数，换一个小一点的数。")
+                           "Int 是 64 位有符号整数，换一个小一点的数。", node)
             return value
         if name == "len":
             return len(recv)
         raise AssertionError(name)
 
 
-def evaluate(program: N.Program, out: Optional[TextIO] = None, inp: Optional[TextIO] = None) -> Any:
+def evaluate(program: N.Program, out: Optional[TextIO] = None,
+             inp: Optional[TextIO] = None) -> Any:
     """执行类型检查后的程序（调用 main），返回 main 的返回值或 None。"""
-    interp = _Interpreter(out if out is not None else sys.stdout, inp if inp is not None else sys.stdin)
+    interp = _Interpreter(out if out is not None else sys.stdout,
+                          inp if inp is not None else sys.stdin)
     interp.run_program(program)
     return None

@@ -1,0 +1,15 @@
+# 012_half_open_range.ya —— 半开区间 a..b 与闭区间 a..=b
+fn main() {
+    var total = 0
+    for i in 0..5 {
+        total = total + i
+    }
+    print("0..5 的和是 {total}")
+    for i in 3..=5 {
+        print("闭区间：{i}")
+    }
+    for i in 5..2 {
+        print("这行不会出现")
+    }
+    print("结束")
+}

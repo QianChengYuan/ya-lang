@@ -1,0 +1,18 @@
+# utils/helper.ya —— 被 011_module_use.ya 导入的模块
+pub type Person = { name: String, age: Int }
+
+pub type Shape = | Circle(radius: Float)
+
+pub fn greet(name: String) -> String {
+    "你好，{name}！"
+}
+
+pub fn area(shape: Shape) -> Float {
+    match shape {
+        Circle(r) => 3.14 * r * r
+    }
+}
+
+fn secret() -> Int {
+    42
+}

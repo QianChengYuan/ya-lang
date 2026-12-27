@@ -1,0 +1,230 @@
+"""模块加载与跨模块名字表（v0.2）。
+
+一个 .ya 文件就是一个模块；use a.b 从当前文件所在目录加载 a/b.ya，
+模块名取路径最后一段（b）。模块里的 pub fn / pub type 对外可见。
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from . import nodes as N
+from .diagnostics import CompileError, Diagnostic, Related, Span
+from .lex import tokenize
+from .parse import parse
+
+# 导入时避免顶层循环引用：resolve.Sym 只在类型注解中用到
+from typing import TYPE_CHECKING
+if TYPE_CHECKING:
+    from .resolve import Sym
+
+
+@dataclass(eq=False)
+class TypeInfo:
+    """一个用户声明的类型（枚举或记录）。"""
+
+    name: str                 # 本模块内的名字，如 Shape
+    module: "Module"
+    kind: str                 # "enum" | "record"
+    variants: list[N.Variant] = field(default_factory=list)
+    fields: list[tuple[str, Span, str, Span]] = field(default_factory=list)
+    pub: bool = False
+    decl: Any = None
+
+    def variant(self, name: str) -> N.Variant | None:
+        for v in self.variants:
+            if v.name == name:
+                return v
+        return None
+
+
+@dataclass(eq=False)
+class Module:
+    """一个已解析源码的模块。"""
+
+    name: str                 # 模块别名（use 路径最后一段；入口为文件名主干）
+    display: str              # 诊断里显示的路径
+    path: Path
+    source: str
+    program: N.Program
+    types: dict[str, TypeInfo] = field(default_factory=dict)
+    functions: dict[str, "Sym"] = field(default_factory=dict)
+    imports: dict[str, "Module"] = field(default_factory=dict)  # 别名 -> 模块
+
+
+def tag_nodes(node: Any, module: Module, _seen: set[int] | None = None) -> None:
+    """给整棵语法树标记所属模块，便于运行时错误定位到正确的源码。"""
+    if _seen is None:
+        _seen = set()
+    if id(node) in _seen:
+        return
+    _seen.add(id(node))
+    if isinstance(node, N.Node):
+        node.module = module
+    if dataclasses.is_dataclass(node) and not isinstance(node, type):
+        for f in dataclasses.fields(node):
+            if f.name == "module":
+                continue
+            val = getattr(node, f.name)
+            if isinstance(val, (list, tuple)):
+                for item in val:
+                    if isinstance(item, tuple):
+                        for sub in item:
+                            tag_nodes(sub, module, _seen)
+                    else:
+                        tag_nodes(item, module, _seen)
+            elif val is not None and not isinstance(val, (str, int, float, bool, Span)):
+                tag_nodes(val, module, _seen)
+
+
+def read_source(path: Path, display: str, span: Span | None = None,
+                code: str = "E0601") -> str:
+    """读取一个 .ya 文件，失败时给出友好的中文报错。"""
+    if not path.is_file():
+        raise CompileError([Diagnostic(
+            code, f"找不到文件：{display}",
+            span or Span(1, 1, 1),
+            "确认文件路径写对了，并且文件确实存在。",
+        )])
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError:
+        raise CompileError([Diagnostic(
+            code, f"文件 {display} 不是 UTF-8 编码，读不出来",
+            span or Span(1, 1, 1),
+            "芽语言源码统一使用 UTF-8 编码，请把文件另存为 UTF-8。",
+        )])
+
+
+class Session:
+    """一次编译所涉及的全部模块（入口 + 递归导入的模块）。"""
+
+    def __init__(self, entry_path: Path) -> None:
+        self.by_path: dict[Path, Module] = {}
+        self.entry = self._load(entry_path.resolve(), entry_path.stem, [])
+
+    def _fail(self, code: str, message: str, span: Span, hint: str = "",
+              related: tuple[Related, ...] = ()) -> None:
+        raise CompileError([Diagnostic(code, message, span, hint, related)])
+
+    def _load(self, path: Path, alias: str, stack: list[Path]) -> Module:
+        if path in stack:
+            raise CompileError([Diagnostic(
+                "E0603", "模块之间形成了循环导入",
+                Span(1, 1, 1),
+                "把互相需要的公共定义挪到第三个模块里，让导入关系变成一条单向的链。",
+            )])
+
+        cached = self.by_path.get(path)
+        if cached is not None:
+            return cached
+
+        try:
+            display = path.name
+            source = read_source(path, display)
+            tokens = tokenize(source)
+            program = parse(tokens)
+        except CompileError as err:
+            for d in err.diagnostics:
+                if not d.path:
+                    object.__setattr__(d, "path", path.name)
+                    object.__setattr__(d, "source", source if "source" in locals() else "")
+            raise
+
+        module = Module(alias, path.name, path, source, program)
+        tag_nodes(program, module)
+        self.by_path[path] = module
+
+        next_stack = stack + [path]
+        for item in program.items:
+            if not isinstance(item, N.UseDecl):
+                continue
+            target = path.parent.joinpath(*item.path).with_suffix(".ya")
+            use_alias = item.path[-1]
+            if use_alias in module.imports:
+                first = next(
+                    (u for u in program.items
+                     if isinstance(u, N.UseDecl) and u.path[-1] == use_alias),
+                    None,
+                )
+                related = (Related(first.path_span, f"之前在这里导入了「{use_alias}」"),) if first else ()
+                self._fail("E0605", f"导入的模块名「{use_alias}」重复了", item.path_span,
+                           "同一个文件里不能有两条 use 导入同名模块；给它们起不同的目录名。",
+                           related)
+            if not target.is_file():
+                self._fail("E0601", f"找不到要导入的模块「{'.'.join(item.path)}」",
+                           item.path_span,
+                           f"在当前文件所在目录下补上 {Path(*item.path).with_suffix('.ya')} 这个文件，或检查 use 的路径。")
+            try:
+                imported = self._load(target.resolve(), use_alias, next_stack)
+            except CompileError as err:
+                if err.diagnostics and err.diagnostics[0].code == "E0603":
+                    # 把循环导入的位置指向实际的 use 语句
+                    err.diagnostics[0] = dataclasses.replace(
+                        err.diagnostics[0], span=item.path_span,
+                    )
+                raise
+            module.imports[use_alias] = imported
+        return module
+
+    # ---- 跨模块查询 ----
+
+    @staticmethod
+    def lookup_type(module: Module, name: str) -> TypeInfo | None:
+        """按当前模块视角查类型：Shape 查本模块，text.Shape 查导入模块。"""
+        if "." in name:
+            alias, rest = name.split(".", 1)
+            imp = module.imports.get(alias)
+            if imp is None:
+                return None
+            ti = imp.types.get(rest)
+            return ti if (ti is not None and ti.pub) else None
+        return module.types.get(name)
+
+    @staticmethod
+    def qualify(module: Module, ti: TypeInfo) -> str:
+        """返回当前模块视角下某个类型的 canonical 名。"""
+        if ti.module is module:
+            return ti.name
+        for alias, imp in module.imports.items():
+            if imp is ti.module:
+                return alias + "." + ti.name
+        return ti.name
+
+    def compile(self):
+        """按依赖顺序对全部模块做名称解析与类型检查，返回入口模块。"""
+        from .check import check as type_check
+        from .diagnostics import attach_source
+        from .resolve import resolve as name_resolve
+
+        order: list[Module] = []
+        seen: set[Module] = set()
+
+        def visit(m: Module) -> None:
+            if m in seen:
+                return
+            seen.add(m)
+            for imp in m.imports.values():
+                visit(imp)
+            order.append(m)
+
+        visit(self.entry)
+        for m in order:
+            try:
+                name_resolve(m.program, m)
+            except CompileError as err:
+                raise attach_source(err, m.display, m.source)
+        for m in order:
+            try:
+                type_check(m.program, m)
+            except CompileError as err:
+                raise attach_source(err, m.display, m.source)
+        return self.entry
+
+
+def compile_entry(path: Path):
+    """编译入口文件及其依赖，返回入口模块。"""
+    return Session(path).compile()

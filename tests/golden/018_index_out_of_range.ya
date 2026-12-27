@@ -1,0 +1,5 @@
+# 018_index_out_of_range.ya —— 列表下标越界
+fn main() {
+    let xs = ["苹果", "香蕉"]
+    print(xs.get(2))
+}

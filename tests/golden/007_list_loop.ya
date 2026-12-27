@@ -1,0 +1,12 @@
+# 007_list_loop.ya —— 列表字面量、遍历、长度、下标、追加
+fn main() {
+    let fruits = ["苹果", "香蕉", "梨"]
+    for fruit in fruits {
+        print("我喜欢吃{fruit}")
+    }
+    print("一共有 {fruits.len()} 种")
+    print("第一种是 {fruits.get(0)}")
+    fruits.push("橘子")
+    print("追加后：{fruits}")
+    print("下标 1 是 {fruits.get(1)}")
+}

@@ -3,12 +3,13 @@
 输入：语法树
 输出：同一棵语法树，但每个名字都指向它的声明（Node.sym 被填上 Sym）
 
-规则（v0.1，见 docs/SPEC.md 第 9 节）：
-- 作用域链：全局（函数与内建名字）→ 函数（参数 + 函数体顶层）→ 代码块；
+v0.2 规则（见 docs/SPEC.md 第 9 节与 docs/SCOPE_v0.2.md）：
+- 作用域链：全局（函数、构造器与内建名字）→ 函数（参数 + 函数体顶层）→ 代码块 → match 分支；
 - 内层代码块可以遮蔽外层的变量（允许），同一作用域里重复声明报 E0402；
-- 变量不能和函数名、内建名字重名（E0402）；
+- 变量不能和函数名、构造器名、内建名字重名（E0402）；
 - 未声明的名字报 E0401，并尽量猜一个最接近的名字写进提示；
-- 给 let 变量或参数重新赋值报 E0403。
+- 给 let 变量或参数重新赋值报 E0403；
+- 登记 type 声明、枚举构造器与 use 导入的模块，检查跨模块可见性（E06xx）。
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from typing import Any, Optional
 
 from . import nodes as N
 from .diagnostics import CompileError, Diagnostic, Related, Span
+from .modules import TypeInfo
 
 # 顶层函数通过名字调用的内建函数
 BUILTINS: dict[str, dict[str, Any]] = {
@@ -33,17 +35,21 @@ class Sym:
     """一个名字的声明。用对象身份区分不同的声明（遮蔽时各是各的）。"""
 
     name: str
-    kind: str                 # "fn" | "param" | "let" | "var" | "builtin"
+    kind: str                 # "fn" | "ctor" | "param" | "let" | "var" | "builtin" | "type"
     span: Span
-    ty: str = "Void"          # 变量：变量类型；函数：返回类型
+    ty: str = "Void"          # 变量：变量类型；函数：返回类型；构造器：所属类型
     mutable: bool = False
-    params: list[str] = field(default_factory=list)   # 函数：各参数类型
-    arity: Optional[int] = 0                          # 函数：参数个数；None 表示不限
+    params: list[str] = field(default_factory=list)   # 函数参数类型 / 构造器字段类型
+    arity: Optional[int] = 0                          # 参数个数；None 表示不限
     decl: Any = None
+    pub: bool = False
+    owner: Optional[TypeInfo] = None   # 构造器所属类型
+    variant: str = ""                  # 构造器分支名
 
 
 class _Resolver:
-    def __init__(self) -> None:
+    def __init__(self, module: Any = None) -> None:
+        self.module = module
         self.globals: dict[str, Sym] = {}
         self.scopes: list[dict[str, Sym]] = [self.globals]
 
@@ -57,6 +63,8 @@ class _Resolver:
         names: list[str] = []
         for scope in self.scopes:
             names.extend(scope.keys())
+        if self.module is not None:
+            names.extend(self.module.types.keys())
         return names
 
     def lookup(self, name: str) -> Optional[Sym]:
@@ -72,37 +80,76 @@ class _Resolver:
         return "这个名字还没声明。先用 let 声明它，或者检查拼写。"
 
     def _suggest_fn(self, name: str) -> str:
-        fns = [n for n, s in self.globals.items() if s.kind in ("fn", "builtin")]
+        fns = [n for n, s in self.globals.items() if s.kind in ("fn", "builtin", "ctor")]
         close = difflib.get_close_matches(name, fns, n=1, cutoff=0.5)
         if close:
             return f"是不是想写「{close[0]}」？检查一下拼写。"
         return f"先用 fn {name}(...) 定义它，或者检查拼写。"
 
+    def _declare_global(self, sym: Sym, what: str) -> None:
+        prev = self.globals.get(sym.name)
+        if prev is not None:
+            self.fail("E0402", f"已经有一个叫「{sym.name}」的{what}了", sym.span,
+                      "给其中一个换个名字。",
+                      (Related(prev.span, f"「{sym.name}」之前在这里定义过"),))
+        self.globals[sym.name] = sym
+
     # ---- 入口 ----
 
-    def resolve_program(self, program: N.Program) -> None:
+    def resolve_program(self, program: N.Program, module: Any = None) -> None:
+        if module is not None:
+            self.module = module
         for name, info in BUILTINS.items():
             self.globals[name] = Sym(name, "builtin", Span(1, 1, 1), ty=info["ret"],
                                      arity=info["arity"])
 
-        # 第一遍：登记全部函数
-        for fn in program.items:
-            sym = Sym(fn.name, "fn", fn.name_span, ty=fn.ret or "Void",
-                      params=[p.type_name for p in fn.params], arity=len(fn.params), decl=fn)
-            fn.sym = sym
-            prev = self.globals.get(fn.name)
-            if prev is not None:
-                if prev.kind == "builtin":
-                    self.fail("E0402", f"「{fn.name}」是内建的名字，不能拿来定义函数",
-                              fn.name_span, "换一个函数名。")
-                self.fail("E0402", f"已经有一个叫「{fn.name}」的函数了", fn.name_span,
-                          "给其中一个换个名字。",
-                          (Related(prev.span, f"之前在这里定义过「{fn.name}」"),))
-            self.globals[fn.name] = sym
+        # 第一遍：登记全部类型、枚举构造器与函数
+        for item in program.items:
+            if isinstance(item, N.TypeDecl):
+                self._register_type(item)
+        for item in program.items:
+            if isinstance(item, N.FnDecl):
+                sym = Sym(item.name, "fn", item.name_span, ty=item.ret or "Void",
+                          params=[p.type_name for p in item.params],
+                          arity=len(item.params), decl=item, pub=item.pub)
+                item.sym = sym
+                if self.module is not None:
+                    self.module.functions[item.name] = sym
+                self._declare_global(sym, "函数")
 
         # 第二遍：解析每个函数的函数体
-        for fn in program.items:
-            self._resolve_fn(fn)
+        for item in program.items:
+            if isinstance(item, N.FnDecl):
+                self._resolve_fn(item)
+
+    def _register_type(self, td: N.TypeDecl) -> None:
+        if td.name in self.globals:
+            prev = self.globals[td.name]
+            self.fail("E0402", f"「{td.name}」已经是一个函数或内建名字了，不能当作类型名",
+                      td.name_span, "给这个类型换个名字。",
+                      (Related(prev.span, f"「{td.name}」之前在这里定义过"),))
+        if self.module is not None and td.name in self.module.types:
+            prev = self.module.types[td.name].decl
+            self.fail("E0402", f"已经有一个叫「{td.name}」的类型了", td.name_span,
+                      "给其中一个换个名字。",
+                      (Related(prev.name_span, f"「{td.name}」之前在这里定义过"),))
+        ti = TypeInfo(td.name, self.module, td.kind, td.variants, td.fields,
+                      td.pub, td)
+        td.sym = Sym(td.name, "type", td.name_span, decl=ti, pub=td.pub)
+        if self.module is not None:
+            self.module.types[td.name] = ti
+        if td.kind == "enum":
+            seen_variants: set[str] = set()
+            for v in td.variants:
+                if v.name in seen_variants:
+                    self.fail("E0402", f"类型 {td.name} 里有两个叫「{v.name}」的分支",
+                              v.name_span, "给其中一个分支换个名字。")
+                seen_variants.add(v.name)
+                ctor = Sym(v.name, "ctor", v.name_span, ty=td.name,
+                           params=[f[2] for f in v.fields],
+                           arity=len(v.fields), decl=v, pub=td.pub,
+                           owner=ti, variant=v.name)
+                self._declare_global(ctor, "构造器")
 
     def _resolve_fn(self, fn: N.FnDecl) -> None:
         self.scopes = [self.globals, {}]
@@ -121,10 +168,10 @@ class _Resolver:
             self.fail("E0402", f"「{sym.name}」在同一作用域里已经声明过了", sym.span,
                       f"给这个{what}换个名字。",
                       (Related(prev.span, f"「{sym.name}」之前在这里声明过"),))
-        # 局部名字不能和函数名、内建名字重名
+        # 局部名字不能和函数名、构造器名、内建名字重名
         top = self.globals.get(sym.name)
-        if top is not None and top.kind in ("fn", "builtin"):
-            what_top = "内建函数" if top.kind == "builtin" else "函数"
+        if top is not None and top.kind in ("fn", "builtin", "ctor"):
+            what_top = {"fn": "函数", "builtin": "内建函数", "ctor": "构造器"}[top.kind]
             self.fail("E0402", f"「{sym.name}」已经是{what_top}的名字了，不能再用作变量名",
                       sym.span, f"换一个{what}名字，例如 {sym.name}_value。")
         scope[sym.name] = sym
@@ -156,7 +203,8 @@ class _Resolver:
             self._resolve_expr(node.iterable)
             self.scopes.append({})
             var = node.var
-            sym = Sym(var.name, "let", var.name_span, ty="Int", mutable=False, decl=var)
+            # 循环变量类型由检查阶段根据区间或列表元素确定
+            sym = Sym(var.name, "let", var.name_span, ty=None, mutable=False, decl=var)
             var.sym = sym
             self._declare_param_or_local(sym, "循环变量")
             for stmt in node.body.items:
@@ -184,9 +232,9 @@ class _Resolver:
         sym = self.lookup(ref.name)
         if sym is None:
             self.fail("E0401", f"名字「{ref.name}」还没有声明，不能给它赋值", ref.span, self._suggest(ref.name))
-        if sym.kind in ("fn", "builtin"):
-            self.fail("E0403", f"「{ref.name}」是函数，不是变量，不能赋值", ref.span,
-                      "函数名不能被重新赋值；给它换个名字，或者写一个新的变量。")
+        if sym.kind in ("fn", "builtin", "ctor"):
+            self.fail("E0403", f"「{ref.name}」不是变量，不能赋值", ref.span,
+                      "函数名和构造器名不能被重新赋值；给它换个名字，或者写一个新的变量。")
         ref.sym = sym
         if not sym.mutable:
             if sym.kind == "param":
@@ -196,6 +244,67 @@ class _Resolver:
             self.fail("E0403", f"「{ref.name}」是用 let 声明的，不能重新赋值", ref.span,
                       f"要修改它，把声明改成 var {ref.name} = ...；不需要修改就换个新名字。",
                       (Related(sym.span, f"「{ref.name}」在这里用 let 声明"),))
+
+    # ---- 类型与模块查询 ----
+
+    def _lookup_type(self, name: str, span: Span) -> TypeInfo:
+        if "." in name:
+            alias, rest = name.split(".", 1)
+            imp = self.module.imports.get(alias)
+            if imp is None:
+                self.fail("E0401", f"名字「{alias}」还没有声明，不能当作模块使用", span,
+                          "先用 use 路径 把这个模块导入进来，例如 use utils.text。")
+            ti = imp.types.get(rest)
+            if ti is None:
+                self.fail("E0604", f"模块「{alias}」里没有名叫「{rest}」的类型", span,
+                          f"检查 {imp.display} 里的 type 声明。")
+            if not ti.pub:
+                self.fail("E0602", f"类型「{rest}」在模块「{alias}」里没有公开", span,
+                          f"在 {imp.display} 里把它改成 pub type {rest}。",
+                          (Related(ti.decl.name_span, f"「{rest}」在这里声明，但没有 pub",
+                                   imp.display, imp.source),))
+            return ti
+        ti = self.module.types.get(name)
+        if ti is None:
+            self.fail("E0304", f"未知的类型名「{name}」", span,
+                      "可用的类型有 Int、Float、Bool、String，以及 List<T>、Option<T>、Result<T,E> 和自己声明的类型。")
+        return ti
+
+    def _lookup_qualified_call(self, qualifier: str, name: str,
+                               span: Span) -> tuple[Sym, TypeInfo | None]:
+        if self.module is None:
+            self.fail("E0401", f"名字「{qualifier}」还没有声明", span,
+                      "先用 use 路径 导入模块，再通过 模块名.函数名(...) 调用。")
+        imp = self.module.imports.get(qualifier)
+        if imp is None:
+            self.fail("E0401", f"名字「{qualifier}」还没有声明，不能当作模块使用", span,
+                      "先用 use 路径 把这个模块导入进来，例如 use utils.text。")
+        sym = imp.functions.get(name)
+        if sym is not None:
+            if not sym.pub:
+                self.fail("E0602", f"函数「{name}」在模块「{qualifier}」里没有公开", span,
+                          f"在 {imp.display} 里把它改成 pub fn {name}。",
+                          (Related(sym.span, f"「{name}」在这里声明，但没有 pub",
+                                   imp.display, imp.source),))
+            return sym, None
+        # 导入模块里的枚举构造器
+        found: list[tuple[Sym, TypeInfo]] = []
+        for ti in imp.types.values():
+            if not ti.pub or ti.kind != "enum":
+                continue
+            v = ti.variant(name)
+            if v is not None:
+                found.append((Sym(name, "ctor", span, ty=qualifier + "." + ti.name,
+                                  params=[f[2] for f in v.fields], arity=len(v.fields),
+                                  decl=v, pub=True, owner=ti, variant=v.name), ti))
+        if len(found) > 1:
+            self.fail("E0402", f"模块「{qualifier}」里有多个叫「{name}」的构造器", span,
+                      "给其中一个分支换个名字，或明确说明要使用哪个类型。")
+        if found:
+            return found[0]
+        self.fail("E0604", f"模块「{qualifier}」里没有名叫「{name}」的函数或构造器", span,
+                  f"检查 {imp.display} 里的 pub fn 和 pub type 声明。")
+        raise AssertionError("unreachable")
 
     # ---- 表达式 ----
 
@@ -213,7 +322,10 @@ class _Resolver:
                 self.fail("E0401", f"名字「{node.name}」还没有声明", node.span, self._suggest(node.name))
             if sym.kind in ("fn", "builtin"):
                 self.fail("E0301", f"函数「{node.name}」不能当作值来使用", node.span,
-                          f"把它调用起来：{node.name}(...)。v0.1 还不支持把函数当参数传递。")
+                          f"把它调用起来：{node.name}(...)。v0.2 还不支持把函数当参数传递。")
+            if sym.kind == "ctor" and sym.arity != 0:
+                self.fail("E0301", f"构造器「{node.name}」不能当作值来使用", node.span,
+                          f"写成 {node.name}(...) 来构造一个值；无字段分支才能直接用名字。")
             node.sym = sym
             return
         if isinstance(node, N.Unary):
@@ -227,22 +339,68 @@ class _Resolver:
             self._resolve_expr(node.start)
             self._resolve_expr(node.end)
             return
+        if isinstance(node, N.ListLit):
+            for item in node.items:
+                self._resolve_expr(item)
+            return
+        if isinstance(node, N.ConstructExpr):
+            for arg in node.args:
+                self._resolve_expr(arg)
+            return
+        if isinstance(node, N.FieldAccess):
+            self._resolve_expr(node.receiver)
+            return
+        if isinstance(node, N.RecordLit):
+            node.type_info = self._lookup_type(node.type_name, node.name_span)
+            for _, _, value in node.fields:
+                self._resolve_expr(value)
+            return
+        if isinstance(node, N.MatchExpr):
+            self._resolve_expr(node.scrutinee)
+            for arm in node.arms:
+                self.scopes.append({})
+                for b in arm.bindings:
+                    sym = Sym(b.name, "let", b.name_span, ty="", mutable=False)
+                    b.sym = sym
+                    self._declare_param_or_local(sym, "绑定名")
+                self._resolve_expr(arm.body)
+                self.scopes.pop()
+            return
         if isinstance(node, N.Call):
-            sym = self.lookup(node.name)
-            if sym is None:
-                self.fail("E0401", f"找不到名叫「{node.name}」的函数", node.name_span,
-                          self._suggest_fn(node.name))
-            if sym.kind not in ("fn", "builtin"):
-                self.fail("E0302", f"「{node.name}」是一个变量，不是函数，不能用圆括号调用", node.name_span,
-                          "只有函数名后面才能跟圆括号；想写调用，请检查是不是写错了名字。")
-            node.sym = sym
+            if node.qualifier is not None:
+                sym, ti = self._lookup_qualified_call(node.qualifier, node.name, node.name_span)
+                node.sym = sym
+                node.type_info = ti
+            else:
+                sym = self.lookup(node.name)
+                if sym is None:
+                    self.fail("E0401", f"找不到名叫「{node.name}」的函数", node.name_span,
+                              self._suggest_fn(node.name))
+                if sym.kind not in ("fn", "builtin", "ctor"):
+                    self.fail("E0302", f"「{node.name}」是一个变量，不是函数，不能用圆括号调用", node.name_span,
+                              "只有函数名或构造器名后面才能跟圆括号；想写调用，请检查是不是写错了名字。")
+                node.sym = sym
+                node.type_info = sym.owner
             for arg in node.args:
                 self._resolve_expr(arg)
             return
         if isinstance(node, N.MethodCall):
+            if (isinstance(node.receiver, N.VarRef)
+                    and self.module is not None
+                    and node.receiver.name in self.module.imports):
+                sym, ti = self._lookup_qualified_call(node.receiver.name, node.name,
+                                                      node.name_span)
+                node.sym = sym
+                node.type_info = ti
+                for arg in node.args:
+                    self._resolve_expr(arg)
+                return
             self._resolve_expr(node.receiver)
             for arg in node.args:
                 self._resolve_expr(arg)
+            return
+        if isinstance(node, N.Block):
+            self._resolve_block(node, new_scope=True)
             return
         if isinstance(node, N.IfExpr):
             self._resolve_expr(node.cond)
@@ -255,7 +413,12 @@ class _Resolver:
         raise AssertionError(f"未处理的表达式节点：{type(node).__name__}")
 
 
-def resolve(program: N.Program) -> N.Program:
+def resolve(program: N.Program, module: Any = None) -> N.Program:
     """为语法树中的每个名字绑定声明（就地修改并返回 program）。"""
-    _Resolver().resolve_program(program)
+    if module is None:
+        from pathlib import Path
+        from .modules import Module, tag_nodes
+        module = Module("<stdin>", "<stdin>", Path("<stdin>"), "", program)
+        tag_nodes(program, module)
+    _Resolver(module).resolve_program(program, module)
     return program

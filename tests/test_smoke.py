@@ -35,7 +35,7 @@ class CliSmokeTest(unittest.TestCase):
     def test_version(self) -> None:
         result = _run("--version")
         self.assertEqual(result.returncode, 0)
-        self.assertIn("ya 0.1.0", result.stdout)
+        self.assertIn("ya 0.2.0", result.stdout)
 
     def test_help(self) -> None:
         result = _run("--help")
@@ -49,11 +49,30 @@ class CliSmokeTest(unittest.TestCase):
         self.assertEqual(result.stdout, "你好，世界！\n")
         self.assertEqual(result.stderr, "")
 
+    def test_run_wordbook(self) -> None:
+        stdin = ("3\napple\n苹果\n1\n苹果\n5\n0\n")
+        result = _run("run", "examples/11_wordbook.ya", stdin=stdin)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("已加入「apple」", result.stdout)
+        self.assertIn("本轮答对 1 / 1 个", result.stdout)
+        self.assertIn("全部复习次数：1", result.stdout)
+        self.assertIn("再见，下次继续发芽！", result.stdout)
+
+    def test_check_ok(self) -> None:
+        result = _run("check", "examples/05_shapes.ya")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "检查通过：05_shapes.ya\n")
+
+    def test_check_error(self) -> None:
+        result = _run("check", "tests/golden/013_non_exhaustive_match.ya")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("错误[E0501]", result.stderr)
+
     def test_other_commands_are_stubbed(self) -> None:
-        result = _run("check", "examples/01_hello.ya")
+        result = _run("fmt")
         self.assertEqual(result.returncode, 3)
         self.assertIn("尚未实现", result.stderr)
-        self.assertIn("v0.2", result.stderr)
+        self.assertIn("v0.3", result.stderr)
 
     def test_missing_file_is_friendly(self) -> None:
         result = _run("run", "examples/no_such_file.ya")
@@ -73,7 +92,7 @@ class LayoutSmokeTest(unittest.TestCase):
     def test_modules_importable(self) -> None:
         code = (
             "import ya, ya.cli, ya.diagnostics, ya.lex, ya.parse, "
-            "ya.resolve, ya.check, ya.lower, ya.eval"
+            "ya.resolve, ya.check, ya.lower, ya.eval, ya.types, ya.modules"
         )
         env = dict(os.environ)
         env["PYTHONPATH"] = str(SRC) + os.pathsep + env.get("PYTHONPATH", "")

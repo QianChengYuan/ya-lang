@@ -1,0 +1,5 @@
+# 019_none_without_annotation.ya —— None 没有期望类型
+fn main() {
+    let x = None
+    print(x)
+}

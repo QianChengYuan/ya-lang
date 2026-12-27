@@ -1,0 +1,7 @@
+# 015_unknown_field.ya —— 访问记录里不存在的字段
+type Person = { name: String, age: Int }
+
+fn main() {
+    let p = Person(name: "小芽", age: 3)
+    print(p.city)
+}

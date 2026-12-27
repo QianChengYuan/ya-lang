@@ -1,0 +1,11 @@
+# 011_module_use.ya —— use 导入、pub 可见性与跨模块类型
+use utils.helper
+
+fn main() {
+    print(helper.greet("小芽"))
+    let p = helper.Person(name: "小芽", age: 3)
+    print("{p.name} 今年 {p.age} 岁")
+    print("记录：{p}")
+    let s = helper.Circle(2.0)
+    print("面积：{helper.area(s)}")
+}

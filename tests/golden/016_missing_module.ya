@@ -1,0 +1,6 @@
+# 016_missing_module.ya —— 导入不存在的文件
+use utils.no_such_module
+
+fn main() {
+    print("不会运行到这里")
+}

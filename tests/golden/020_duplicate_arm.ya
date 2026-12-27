@@ -1,0 +1,11 @@
+# 020_duplicate_arm.ya —— 重复分支
+type Color = | Red | Green
+
+fn main() {
+    let c = Red
+    match c {
+        Red => print("红")
+        Red => print("又是红")
+        Green => print("绿")
+    }
+}

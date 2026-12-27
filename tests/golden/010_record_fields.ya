@@ -1,0 +1,18 @@
+# 010_record_fields.ya —— 记录、字段访问与嵌套类型
+type Person = { name: String, age: Int, team: Option<String> }
+
+fn greet(p: Person) -> String {
+    match p.team {
+        Some(team) => "{p.name}（{p.age} 岁）在 {team} 组"
+        None => "{p.name}（{p.age} 岁）还没有分组"
+    }
+}
+
+fn main() {
+    let a = Person(age: 3, name: "小芽", team: Some("发芽"))
+    let b = Person(name: "小树", age: 5, team: None)
+    print(greet(a))
+    print(greet(b))
+    print("姓名：{a.name}，年龄：{a.age}")
+    print("记录值：{a}")
+}

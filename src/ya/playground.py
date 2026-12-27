@@ -20,6 +20,8 @@ from .fmt import format_source
 from .modules import compile_entry
 
 ENTRY_NAME = "main.ya"
+# 浏览器弹窗取消时的跨语言哨兵（NUL 字符正常键盘输入无法产生），避免 JS null 经桥接后的类型歧义。
+CANCEL_TOKEN = "\x00__ya_cancel__"
 
 
 @contextmanager
@@ -87,7 +89,7 @@ class _InteractiveStdin:
             return self._lines.pop(0) + "\n"
         if self._ask is not None:
             value = self._ask(self._out.take_prompt() or "请输入：")
-            if value is None:
+            if value is None or (isinstance(value, str) and value == CANCEL_TOKEN):
                 self._out.recent.clear()
                 return ""
             text = str(value)

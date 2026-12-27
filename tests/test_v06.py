@@ -140,11 +140,14 @@ class PlaygroundRunnerTest(unittest.TestCase):
         self.assertEqual(len(prompts), 1)
         self.assertIn("结果 210.0", res2["stdout"])
 
-        # 3. 弹窗点取消 → 返回 None → E0704
-        res3 = run_source(src, ask_input=lambda m: None)
-        self.assertFalse(res3["ok"])
-        self.assertEqual(res3["stage"], "run")
-        self.assertIn("E0704", res3["stderr"])
+        # 3. 弹窗点取消 → 返回 None 或跨语言哨兵 CANCEL_TOKEN → E0704
+        from ya.playground import CANCEL_TOKEN
+        for cancel_ret in (None, CANCEL_TOKEN):
+            with self.subTest(cancel_ret=repr(cancel_ret)):
+                res3 = run_source(src, ask_input=lambda m, v=cancel_ret: v)
+                self.assertFalse(res3["ok"])
+                self.assertEqual(res3["stage"], "run")
+                self.assertIn("E0704", res3["stderr"])
 
         # 4. 弹窗里直接按回车（空字符串）不算 EOF，返回空文本后交给后续逻辑处理
         empty_res = run_source(

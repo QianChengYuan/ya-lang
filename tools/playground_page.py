@@ -351,7 +351,8 @@ __YA_STDLIB_FILES__ = _json.loads(__YA_STDLIB_JSON)
 
   function askUserInput(message) {
     const value = window.prompt(message || "请输入：", "");
-    return value === null ? null : value;
+    // 用含 NUL 的哨兵字符串传递「取消」，避免 JS null 经 Pyodide 转换产生歧义。
+    return value === null ? "\u0000__ya_cancel__" : value;
   }
 
   async function runAction(kind) {

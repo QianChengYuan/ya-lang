@@ -15,7 +15,7 @@
 - `ya fmt <文件/目录...>`（`--check` 只检查不写回）：4 空格缩进、运算符与标点空格、行尾去空白、连续空行最多一行、LF 换行；不改动字符串与注释；幂等且保持语法树语义
 - `ya test [目录]`：递归发现 `*_test.ya` 并逐个运行，输出中文汇总；新增 `tests/ya/stdlib_test.ya` 覆盖标准库六模块
 - VS Code 语法高亮扩展清单（`package.json`、`language-configuration.json`、`syntaxes/ya.tmLanguage.json`）与多平台 CI（Windows / macOS / Ubuntu × Python 3.11 / 3.12）
-- 入门教程 `docs/GETTING_STARTED.md`（7 个可运行片段全部验证）、黄金用例 021～024、`tests/test_v03.py`、文档同步与版本 0.3.0
+- 入门教程 `docs/GETTING_STARTED.md`（7 个可运行片段全部验证）、黄金用例 021～024、`tests/test_v03.py`、文档同步与版本 0.3.0；确定开源协议为 MIT（新增 `LICENSE`）
 
 已验证：
 

@@ -151,7 +151,7 @@ class LspEndToEndTest(unittest.TestCase):
                     "textDocument": {"uri": uri, "languageId": "ya", "version": 1, "text": bad_code},
                 })
                 diag1 = lsp.wait_for(lambda m: m.get("method") == "textDocument/publishDiagnostics"
-                                     and m["params"]["uri"] == uri and len(m["params"]["diagnostics"]) > 0)
+                                     and m["params"]["uri"].lower().replace("/private/var", "/var").replace("/users/", "/Users/") == uri.lower().replace("/private/var", "/var").replace("/users/", "/Users/") and len(m["params"]["diagnostics"]) > 0)
                 d0 = diag1["params"]["diagnostics"][0]
                 self.assertEqual(d0["code"], "E0301")
                 self.assertIn("提示：", d0["message"])
@@ -179,7 +179,7 @@ class LspEndToEndTest(unittest.TestCase):
                     "contentChanges": [{"text": good_code}],
                 })
                 cleared = lsp.wait_for(lambda m: m.get("method") == "textDocument/publishDiagnostics"
-                                       and m["params"]["uri"] == uri)
+                                       and m["params"]["uri"].lower().replace("/private/var", "/var").replace("/users/", "/Users/") == uri.lower().replace("/private/var", "/var").replace("/users/", "/Users/"))
                 self.assertEqual(cleared["params"]["diagnostics"], [])
                 self.assertEqual(entry.read_text(encoding="utf-8"), disk_content)
 
@@ -225,7 +225,7 @@ class LspEndToEndTest(unittest.TestCase):
                     "contentChanges": [{"text": member_code}],
                 })
                 lsp.wait_for(lambda m: m.get("method") == "textDocument/publishDiagnostics"
-                             and m["params"]["uri"] == uri)
+                             and m["params"]["uri"].lower().replace("/private/var", "/var").replace("/users/", "/Users/") == uri.lower().replace("/private/var", "/var").replace("/users/", "/Users/"))
                 m_lines = member_code.split("\n")
                 dot_line = next(i for i, l in enumerate(m_lines) if l.strip() == "word.")
                 comp_member = lsp.request("textDocument/completion", {

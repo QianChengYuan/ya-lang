@@ -322,7 +322,9 @@ class YLanguageServer:
                     if (diag.path and diag.path == Path(mod_path).name and diag.source == mod_src) or (
                         diag.source and diag.source == mod_src and Path(mod_path).name == diag.path
                     ):
-                        target_uri = path_to_uri(Path(mod_path))
+                        # 属于当前打开文档的诊断必须回指客户端传入的原始 uri 字符串，
+                        # 不能调用 resolve() 改变短路径名或软链接表示（Windows 8.3 短名 / macOS /var）。
+                        target_uri = uri
                         target_src = mod_src
                         break
                 message = diag.message
@@ -338,11 +340,13 @@ class YLanguageServer:
                 grouped.setdefault(target_uri, []).append(item)
 
         for target_uri in set(grouped) or {uri}:
+            # 若只涉及当前文档，强制使用客户端原始 uri（保持与 docs 字典键一致）
+            out_uri = uri if target_uri == uri or len(grouped) <= 1 else target_uri
             self.notify("textDocument/publishDiagnostics", {
-                "uri": target_uri,
+                "uri": out_uri,
                 "diagnostics": grouped.get(target_uri, []),
             })
-            self.last_diag_uris.add(target_uri)
+            self.last_diag_uris.add(out_uri)
 
     @staticmethod
     def _guess_sources(entry_path: Path, entry_src: str, err: CompileError) -> list[tuple[Path, str]]:

@@ -1,0 +1,24 @@
+# 08_guess_number.ya —— 猜数字
+# 考察点：读一行输入、文本转整数、while 循环与提前退出、比较
+# 说明：stdin 读入与字符串转整数的具体函数名在 v0.2 定稿，此处为示意写法
+
+fn main() {
+    let answer = 42
+    print("我想好了一个 1 到 100 之间的数，来猜猜看！")
+
+    while true {
+        print("请输入你的猜测：")
+        let guess = input().to_int()
+
+        if guess < answer {
+            print("小了，再大一点。")
+        } else {
+            if guess > answer {
+                print("大了，再小一点。")
+            } else {
+                print("猜中了！答案就是 {answer}。")
+                return
+            }
+        }
+    }
+}

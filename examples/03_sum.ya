@@ -1,0 +1,10 @@
+# 03_sum.ya —— 1 加到 100
+# 考察点：var 可变变量、for + 闭区间、整数运算
+
+fn main() {
+    var total = 0
+    for i in 1..=100 {
+        total = total + i
+    }
+    print("1 加到 100 等于 {total}")
+}

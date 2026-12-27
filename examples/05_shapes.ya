@@ -1,0 +1,20 @@
+# 05_shapes.ya —— 形状面积
+# 考察点：枚举（和类型）定义、带字段的分支、穷尽性 match、Float 运算
+
+type Shape =
+    | Circle(radius: Float)
+    | Rect(width: Float, height: Float)
+
+fn area(shape: Shape) -> Float {
+    match shape {
+        Circle(r) => 3.14159 * r * r
+        Rect(w, h) => w * h
+    }
+}
+
+fn main() {
+    let c = Circle(2.0)
+    let r = Rect(3.0, 4.0)
+    print("圆面积 {area(c)}")
+    print("矩形面积 {area(r)}")
+}

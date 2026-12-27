@@ -1,0 +1,19 @@
+# 09_option_name.ya —— 可能找不到的名字
+# 考察点：Option<T>、Some/None、match 处理缺失值、没有 null
+
+fn find_student(id: Int) -> Option<String> {
+    if id == 1 {
+        Some("小芽")
+    } else {
+        None
+    }
+}
+
+fn main() {
+    for id in 1..=3 {
+        match find_student(id) {
+            Some(name) => print("学号 {id} 是 {name}")
+            None => print("学号 {id} 查无此人")
+        }
+    }
+}

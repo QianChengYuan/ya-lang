@@ -1,0 +1,16 @@
+# 04_even_odd.ya —— 判断奇偶数
+# 考察点：取余运算、if/else 表达式、返回 String
+
+fn even_or_odd(n: Int) -> String {
+    if n % 2 == 0 {
+        "偶数"
+    } else {
+        "奇数"
+    }
+}
+
+fn main() {
+    for n in 1..=10 {
+        print("{n} 是{even_or_odd(n)}")
+    }
+}

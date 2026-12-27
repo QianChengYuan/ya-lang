@@ -1,0 +1,15 @@
+# stdlib/text.ya —— 文本标准库（规划清单）
+#
+# 状态：占位。函数签名在 v0.2 实现标准库前定稿。
+# 约定：函数名英文，中文文档里逐个配中文说明。
+#
+# 规划函数：
+#   pub fn len(s: String) -> Int              文本长度
+#   pub fn concat(a: String, b: String) -> String  拼接
+#   pub fn slice(s: String, start: Int, end: Int) -> String  截取
+#   pub fn find(s: String, target: String) -> Option<Int>  查找，找不到返回 None
+#   pub fn replace(s: String, from: String, to: String) -> String  替换
+#   pub fn to_int(s: String) -> Result<Int, String>  转整数，失败给出原因
+#   pub fn to_float(s: String) -> Result<Float, String>  转小数
+#   pub fn split(s: String, sep: String) -> List<String>  按分隔符切分
+#   pub fn trim(s: String) -> String          去掉首尾空白

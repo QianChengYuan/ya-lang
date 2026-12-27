@@ -1,0 +1,11 @@
+# stdlib/io.ya —— 输入输出标准库（规划清单）
+#
+# 状态：占位。函数签名在 v0.2 实现标准库前定稿。
+#
+# 规划函数：
+#   print(text: String)                打印一行（内建，供示例直接使用）
+#   input() -> String                  读一行标准输入（去掉行尾换行）
+#   read_file(path: String) -> Result<String, String>
+#   write_file(path: String, content: String) -> Result<Bool, String>
+#
+# 说明：print 是内建函数而非模块函数，示例中直接调用。

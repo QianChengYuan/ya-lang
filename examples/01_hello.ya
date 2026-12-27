@@ -1,0 +1,7 @@
+# 01_hello.ya —— 第一个程序
+# 考察点：fn main 入口、let 绑定、文本插值、print
+
+fn main() {
+    let name = "世界"
+    print("你好，{name}！")
+}

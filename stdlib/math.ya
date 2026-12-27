@@ -1,0 +1,12 @@
+# stdlib/math.ya —— 数学标准库（规划清单）
+#
+# 状态：占位。函数签名在 v0.2 实现标准库前定稿。
+#
+# 规划函数：
+#   pub fn abs(x: Int) -> Int
+#   pub fn abs_float(x: Float) -> Float
+#   pub fn floor(x: Float) -> Int        向下取整
+#   pub fn ceil(x: Float) -> Int         向上取整
+#   pub fn sqrt(x: Float) -> Result<Float, String>   负数给出原因
+#   pub fn pow(base: Float, exp: Int) -> Float
+#   pub fn random_int(low: Int, high: Int) -> Int    闭区间

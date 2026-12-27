@@ -1,0 +1,17 @@
+# 02_factorial.ya —— 递归阶乘
+# 考察点：函数参数与返回值类型必须写明、函数体最后一个表达式即返回值、
+#          if/else 作为表达式、递归
+
+fn factorial(n: Int) -> Int {
+    if n <= 1 {
+        1
+    } else {
+        n * factorial(n - 1)
+    }
+}
+
+fn main() {
+    for n in 1..=6 {
+        print("{n}! = {factorial(n)}")
+    }
+}

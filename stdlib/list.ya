@@ -1,0 +1,13 @@
+# stdlib/list.ya —— 列表标准库（规划清单）
+#
+# 状态：占位。函数签名在 v0.2 实现标准库前定稿。
+#
+# 规划函数：
+#   pub fn len(xs: List<T>) -> Int
+#   pub fn push(xs: List<T>, item: T) -> List<T>     返回追加后的新列表
+#   pub fn remove_at(xs: List<T>, index: Int) -> Result<List<T>, String>
+#   pub fn sort(xs: List<T>) -> List<T>              要求元素可比较
+#   pub fn find(xs: List<T>, item: T) -> Option<Int> 找不到返回 None
+#   pub fn map(xs: List<T>, f: fn(T) -> U) -> List<U>
+#   pub fn filter(xs: List<T>, f: fn(T) -> Bool) -> List<T>
+#   pub fn sum(xs: List<Int>) -> Int

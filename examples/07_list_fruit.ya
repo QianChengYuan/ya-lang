@@ -1,0 +1,10 @@
+# 07_list_fruit.ya —— 我喜欢的水果
+# 考察点：列表字面量、for 遍历列表、列表长度方法
+
+fn main() {
+    let fruits = ["苹果", "香蕉", "梨"]
+    for fruit in fruits {
+        print("我喜欢吃{fruit}")
+    }
+    print("一共有 {fruits.len()} 种")
+}

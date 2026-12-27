@@ -1,0 +1,7 @@
+# 统一换行：文本文件一律存为 LF（芽语言规范要求 .ya 使用 UTF-8 + LF）
+* text=auto eol=lf
+*.ya text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.toml text eol=lf
+*.docx binary

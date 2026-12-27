@@ -1,0 +1,21 @@
+# 06_safe_divide.ya —— 安全除法
+# 考察点：Result<T, E>、Err/Ok 构造、match 匹配结果、不做异常
+
+fn divide(a: Int, b: Int) -> Result<Int, String> {
+    if b == 0 {
+        return Err("除数不能为 0")
+    }
+    Ok(a / b)
+}
+
+fn show(a: Int, b: Int) {
+    match divide(a, b) {
+        Ok(result) => print("{a} / {b} = {result}")
+        Err(reason) => print("{a} / {b} 出错了：{reason}")
+    }
+}
+
+fn main() {
+    show(10, 2)
+    show(7, 0)
+}

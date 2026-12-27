@@ -1,0 +1,13 @@
+# stdlib/map.ya —— 映射标准库（规划清单）
+#
+# 状态：占位。函数签名在 v0.2 实现标准库前定稿。
+#
+# 规划函数：
+#   pub fn new() -> Map<K, V>
+#   pub fn insert(m: Map<K, V>, key: K, value: V) -> Map<K, V>
+#   pub fn get(m: Map<K, V>, key: K) -> Option<V>
+#   pub fn remove(m: Map<K, V>, key: K) -> Map<K, V>
+#   pub fn contains(m: Map<K, V>, key: K) -> Bool
+#   pub fn keys(m: Map<K, V>) -> List<K>
+#   pub fn values(m: Map<K, V>) -> List<V>
+#   pub fn len(m: Map<K, V>) -> Int

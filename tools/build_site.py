@@ -322,7 +322,7 @@ def _home_body(version: str) -> str:
       <a href="plan.html">开发方案</a>
       <a href="nursery/index.html">官方芽圃</a>
     </div>
-    <div class="hero-meta">v{html.escape(version)} 已发布 · MIT License · 24 个关键字 · Python 原型 + JS 后端</div>
+    <div class="hero-meta">v{html.escape(version)} 已发布 · MIT License · 26 个关键字 · Python 原型 + JS 后端</div>
   </div>
 
   <div class="hero-showcase" aria-label="芽语言代码与四段式中文报错示例">

@@ -12,7 +12,7 @@ python -m pip install .
 ya --version
 ```
 
-看到 `ya 0.8.0` 就成功了（普通安装后，`stdlib` 已随编译器一起装好）。**注意**：本教程与仓库主干同步，包含尚未发布的新特性（如后缀 `?`、字面量 `match`），早期下载的 `v0.8.0` 标签/旧发布包不含它们；务必使用当前源码安装。想把当前源码打成 wheel 分发给别人，可执行 `python -m pip wheel . --no-deps -w dist/wheel`，再把生成的 `ya_lang-0.8.0-py3-none-any.whl` 用 `python -m pip install ...` 安装。如果终端找不到 `ya` 命令，把下文所有 `ya` 换成 `python -m ya` 即可。
+看到 `ya 0.9.0` 就成功了（普通安装后，`stdlib` 已随编译器一起装好）。**注意**：本教程与仓库主干同步；`v0.9.0` 已包含此前主干上的全部新特性（后缀 `?`、字面量 `match`、trait/impl、HashMap/HashSet、内建类型 `impl` 等），更早的 `v0.8.0` 及之前的发布包不含它们，装到旧版本请改用当前源码安装。想把当前源码打成 wheel 分发给别人，可执行 `python -m pip wheel . --no-deps -w dist/wheel`，再把生成的 `ya_lang-0.9.0-py3-none-any.whl` 用 `python -m pip install ...` 安装。如果终端找不到 `ya` 命令，把下文所有 `ya` 换成 `python -m ya` 即可。
 
 新建 `hello.ya`：
 

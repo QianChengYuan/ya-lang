@@ -230,7 +230,7 @@ class LspCapabilitiesAndSymbolsTest(_Fixture):
         self.assertTrue(caps["definitionProvider"])
         self.assertTrue(caps["codeActionProvider"])
         self.assertEqual(caps["signatureHelpProvider"]["triggerCharacters"], ["(", ","])
-        self.assertEqual(self.lsp.caps["serverInfo"]["version"], "0.8.0")
+        self.assertEqual(self.lsp.caps["serverInfo"]["version"], "0.9.0")
 
     def test_keyword_table_covers_trait_and_impl(self) -> None:
         self.assertEqual(len(KEYWORDS), 26)

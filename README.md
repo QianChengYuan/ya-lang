@@ -6,9 +6,9 @@
 
 芽语言是一门写给中文普通人的**静态强类型**编程语言：源码后缀 `.ya`，语法朴素，报错说人话，让人从第一行代码起就把「类型」这件事想清楚。
 
-**已发布基线：v0.8 连枝版（v0.8.0）——支持按精确版本拉取远程依赖与打包发布包。** 简化版静态芽圃（`index.json` + zip 包，托管在 GitHub Pages 等静态服务器即可）支持 `ya fetch`（预拉取与离线缓存）和 `ya pack`（打包并更新索引）。官方在线芽圃：**https://qianchengyuan.github.io/ya-lang/nursery/**。v0.7 的 LSP / VS Code 扩展、v0.6 的[在线演练场](https://qianchengyuan.github.io/ya-lang/playground.html)继续可用。
+**已发布基线：v0.9 繁叶版（v0.9.0）——把此前主干上的全部改进纳入正式版本：语言表达力补齐、依赖版本范围与 `ya.lock`、内建类型 `impl`、REPL 历史与补全。** 简化版静态芽圃（`index.json` + zip 包，托管在 GitHub Pages 等静态服务器即可）支持 `ya fetch`（预拉取、版本范围解析与离线缓存）和 `ya pack`（打包并更新索引）。官方在线芽圃：**https://qianchengyuan.github.io/ya-lang/nursery/**。v0.7 的 LSP / VS Code 扩展、v0.6 的[在线演练场](https://qianchengyuan.github.io/ya-lang/playground.html)继续可用。
 
-> **当前主干包含未发布改进**：字面量 `match`（Int/Float/String/Bool）、`break`/`continue`、降低优先级的 `not`、后缀 `?`、记录 `with` 局部更新、列表 `.set/.remove_at/.contains`、普通 wheel 自带 `stdlib`、多错误一次报告与上下文片段、LSP 模块补全/参数签名/`codeAction`、token 格式化器、独立 `test_` 用例运行器，以及演练场 Pyodide 镜像/离线部署。主干还补齐了三层语言能力：**函数值/lambda/闭包与带字段构造器作值**、**`trait` 接口 + 固有/接口 `impl` + 用户自定义泛型（含 `where` 约束）**、**内建 `HashMap<K,V>`/`HashSet<T>` 与 `Option`/`Result` 常用方法**，并新增 `stdlib.json`、`stdlib.regex`、`stdlib.time`、`stdlib.args` 与解释器/JS 双后端参数透传。**P0 一致性修复也已落地**：解释器与 JS 后端统一 1000 层调用深度上限（`E0708`）、Float 转文本与转回统一、`Float.to_int()` 非有限值报 `E0709`、`stdlib.regex` 限定公共子集并统一中文错误、`stdlib.json` 嵌套上限 128 层，并新增双后端自动差分测试 `tests/test_v11.py`。**P1 语言表达力补齐也已落地**：下标 `xs[i]` 与复合赋值 `+= -= *= /= %=`、`for` 遍历 `String`/`HashMap`/`HashSet`、`stdlib.list` 泛型高阶函数 `map/filter/reduce/for_each/any/all/find/find_index/count/reverse/sort_by` 与内建 `xs.sort()/sort_by(cmp)`（稳定排序返回新列表）、lambda 参数按期望类型推断、嵌套模式 + `if` 守卫 + `let` 记录解构、显式泛型实参 `id<Int>(3)`、`stdlib.test` 新增 `assert_eq_float/assert_within/assert_almost_eq/assert_some/assert_ok/assert_all`；验收示例 `examples/13_word_freq.ya`（380 行词频统计 + 排行榜）与 `tests/test_v12.py` 18 项双后端差分回归（详见 `docs/REVIEW.md` 与 `docs/SPEC.md` §9）。**P2 数值运算与字面量补齐也已落地**：位运算 `& | ^`、移位 `<< >>`（仅 `Int`，位数 0～63 否则 `E0712`，结果仍做 64 位检查）、幂运算 `**`（右结合且紧于一元负号；`Int` 负指数 `E0710`、`Float` 负数非整数次幂 `E0711`）、科学计数法字面量 `1e16`/`1.5e-3`/`2E+10`，以及复合赋值 `**= &= |= ^= <<= >>=`；嵌套泛型 `List<List<Int>>`、`id<List<Int>>([1])` 与新的 `>>` 词法兼容，回归见 `tests/test_v13.py` 13 项双后端差分。**`ya check --json` 也已落地**：把诊断以单个 JSON 对象打到标准输出（含错误码、行列位置、提示与关联位置），标准错误保持为空、退出码与文本模式一致，便于接进 CI 与编辑器，回归见 `tests/test_v14.py` 5 项。**文本拼接与 IO 扩展同样已落地**：内建 `join_text(parts, sep)` 一次性拼接文本列表（`stdlib.text.join` / `stdlib.list.join_strings` 改为委托，告别循环 `+=` 的 O(n²)；需要构建器时用 `List<String>` + `push` + 一次 `join`），新增 `print_err`（写标准错误）、`append_file`（追加写）、`env_get`（读环境变量）、`exit(code)`（立即结束，退出码取低 8 位）与纯芽语言实现的 `stdlib.path`（`join`/`dirname`/`basename`/`extname`/`is_absolute`），回归见 `tests/test_v15.py` 12 项双后端差分。**LSP 重构能力同样已落地**：`ya lsp` 新增查找引用、重命名（`prepareRename` + `rename`）、文档符号与整篇格式化（复用 `ya fmt`，可「保存即格式化」），并补齐对下标与复合赋值、嵌套模式、`sort`/`sort_by`、新 `for` 迭代类型、位运算与 `**`、新内建与 `stdlib.path` 的语义支持，回归见 `tests/test_v16.py` 21 项。**依赖版本范围与锁文件同样已落地**：`[dependencies]` 支持语义化版本范围（`^1.2.0`、`~1.2`、`>=1.2.0 <2.0.0`、`1.x`、`*`、`^1.0 || ^2.0`），解析时按「本地芽圃目录 → 本地缓存 → 远程索引」取满足范围的最高版本；`ya fetch` 生成/更新 `ya.lock`（版本、来源、索引地址与包内容指纹）实现可复现安装，并新增 `ya fetch --locked`（只按锁文件安装、不改写，CI 用）与 `ya fetch --update`（忽略锁定版本重新解析），回归见 `tests/test_v17.py` 14 项。**内建类型 `impl` 同样已落地**：`Int`/`Float`/`Bool`/`String` 与 `List<T>`/`Option<T>`/`Result<T,E>`/`HashMap<K,V>`/`HashSet<T>` 都可以写固有 `impl` 与 `impl Trait for`（泛型内建类型只接受 `impl<T> List<T>` 这样的全泛型形式，内建方法不可覆盖、同名方法报 `E0402`），`where T: Show` 对内建类型按 impl 判定并在运行时按类型名分派，注册表按编译单元共享（跨模块可见、跨编译单元不泄漏），回归见 `tests/test_v18.py` 21 项。**REPL 历史与补全同样已落地**：`ya repl` 会记录每次提交（多行输入算一条），交互模式下落盘到 `~/.ya/repl_history`（可用环境变量 `YA_REPL_HISTORY`、`--no-history`、`--history-file` 控制，管道输入不写文件），`:history` 查看最近 20 条；Tab 补全覆盖冒号命令、关键字、内建函数、会话里的变量/函数/类型/枚举分支/导入别名，以及 `接收者.` 之后的成员方法（内建方法表、内建类型 `impl` 登记的方法、用户类型方法与记录字段、导入模块的函数与类型），回归见 `tests/test_v19.py` 26 项。**这些改进尚未打成新的 release wheel**：安装包版本号仍是 `0.8.0`，旧的 v0.8.0 发布包不含新语法；体验本页最新特性请从当前源码执行 `python -m pip install .`（详见 `CHANGELOG.md`「未发布」）。
+> **v0.9.0 已把此前主干包含未发布改进全部纳入正式版本**（下列各项都在 `0.9.0` 里；主干上 `0.9.0` 之后的新改动仍会以未发布形式先出现在这里，随下一个版本发布）：字面量 `match`（Int/Float/String/Bool）、`break`/`continue`、降低优先级的 `not`、后缀 `?`、记录 `with` 局部更新、列表 `.set/.remove_at/.contains`、普通 wheel 自带 `stdlib`、多错误一次报告与上下文片段、LSP 模块补全/参数签名/`codeAction`、token 格式化器、独立 `test_` 用例运行器，以及演练场 Pyodide 镜像/离线部署。主干还补齐了三层语言能力：**函数值/lambda/闭包与带字段构造器作值**、**`trait` 接口 + 固有/接口 `impl` + 用户自定义泛型（含 `where` 约束）**、**内建 `HashMap<K,V>`/`HashSet<T>` 与 `Option`/`Result` 常用方法**，并新增 `stdlib.json`、`stdlib.regex`、`stdlib.time`、`stdlib.args` 与解释器/JS 双后端参数透传。**P0 一致性修复也已落地**：解释器与 JS 后端统一 1000 层调用深度上限（`E0708`）、Float 转文本与转回统一、`Float.to_int()` 非有限值报 `E0709`、`stdlib.regex` 限定公共子集并统一中文错误、`stdlib.json` 嵌套上限 128 层，并新增双后端自动差分测试 `tests/test_v11.py`。**P1 语言表达力补齐也已落地**：下标 `xs[i]` 与复合赋值 `+= -= *= /= %=`、`for` 遍历 `String`/`HashMap`/`HashSet`、`stdlib.list` 泛型高阶函数 `map/filter/reduce/for_each/any/all/find/find_index/count/reverse/sort_by` 与内建 `xs.sort()/sort_by(cmp)`（稳定排序返回新列表）、lambda 参数按期望类型推断、嵌套模式 + `if` 守卫 + `let` 记录解构、显式泛型实参 `id<Int>(3)`、`stdlib.test` 新增 `assert_eq_float/assert_within/assert_almost_eq/assert_some/assert_ok/assert_all`；验收示例 `examples/13_word_freq.ya`（380 行词频统计 + 排行榜）与 `tests/test_v12.py` 18 项双后端差分回归（详见 `docs/REVIEW.md` 与 `docs/SPEC.md` §9）。**P2 数值运算与字面量补齐也已落地**：位运算 `& | ^`、移位 `<< >>`（仅 `Int`，位数 0～63 否则 `E0712`，结果仍做 64 位检查）、幂运算 `**`（右结合且紧于一元负号；`Int` 负指数 `E0710`、`Float` 负数非整数次幂 `E0711`）、科学计数法字面量 `1e16`/`1.5e-3`/`2E+10`，以及复合赋值 `**= &= |= ^= <<= >>=`；嵌套泛型 `List<List<Int>>`、`id<List<Int>>([1])` 与新的 `>>` 词法兼容，回归见 `tests/test_v13.py` 13 项双后端差分。**`ya check --json` 也已落地**：把诊断以单个 JSON 对象打到标准输出（含错误码、行列位置、提示与关联位置），标准错误保持为空、退出码与文本模式一致，便于接进 CI 与编辑器，回归见 `tests/test_v14.py` 5 项。**文本拼接与 IO 扩展同样已落地**：内建 `join_text(parts, sep)` 一次性拼接文本列表（`stdlib.text.join` / `stdlib.list.join_strings` 改为委托，告别循环 `+=` 的 O(n²)；需要构建器时用 `List<String>` + `push` + 一次 `join`），新增 `print_err`（写标准错误）、`append_file`（追加写）、`env_get`（读环境变量）、`exit(code)`（立即结束，退出码取低 8 位）与纯芽语言实现的 `stdlib.path`（`join`/`dirname`/`basename`/`extname`/`is_absolute`），回归见 `tests/test_v15.py` 12 项双后端差分。**LSP 重构能力同样已落地**：`ya lsp` 新增查找引用、重命名（`prepareRename` + `rename`）、文档符号与整篇格式化（复用 `ya fmt`，可「保存即格式化」），并补齐对下标与复合赋值、嵌套模式、`sort`/`sort_by`、新 `for` 迭代类型、位运算与 `**`、新内建与 `stdlib.path` 的语义支持，回归见 `tests/test_v16.py` 21 项。**依赖版本范围与锁文件同样已落地**：`[dependencies]` 支持语义化版本范围（`^1.2.0`、`~1.2`、`>=1.2.0 <2.0.0`、`1.x`、`*`、`^1.0 || ^2.0`），解析时按「本地芽圃目录 → 本地缓存 → 远程索引」取满足范围的最高版本；`ya fetch` 生成/更新 `ya.lock`（版本、来源、索引地址与包内容指纹）实现可复现安装，并新增 `ya fetch --locked`（只按锁文件安装、不改写，CI 用）与 `ya fetch --update`（忽略锁定版本重新解析），回归见 `tests/test_v17.py` 14 项。**内建类型 `impl` 同样已落地**：`Int`/`Float`/`Bool`/`String` 与 `List<T>`/`Option<T>`/`Result<T,E>`/`HashMap<K,V>`/`HashSet<T>` 都可以写固有 `impl` 与 `impl Trait for`（泛型内建类型只接受 `impl<T> List<T>` 这样的全泛型形式，内建方法不可覆盖、同名方法报 `E0402`），`where T: Show` 对内建类型按 impl 判定并在运行时按类型名分派，注册表按编译单元共享（跨模块可见、跨编译单元不泄漏），回归见 `tests/test_v18.py` 21 项。**REPL 历史与补全同样已落地**：`ya repl` 会记录每次提交（多行输入算一条），交互模式下落盘到 `~/.ya/repl_history`（可用环境变量 `YA_REPL_HISTORY`、`--no-history`、`--history-file` 控制，管道输入不写文件），`:history` 查看最近 20 条；Tab 补全覆盖冒号命令、关键字、内建函数、会话里的变量/函数/类型/枚举分支/导入别名，以及 `接收者.` 之后的成员方法（内建方法表、内建类型 `impl` 登记的方法、用户类型方法与记录字段、导入模块的函数与类型），回归见 `tests/test_v19.py` 26 项。**这些改进已随 `0.9.0` 发布**：从当前源码 `python -m pip install .` 得到的版本号就是 `0.9.0`（旧的 `v0.8.0` 及更早标签不含新语法），完整清单见 `CHANGELOG.md`「v0.9 —— 繁叶」。
 
 ## 一分钟上手（免开发配置）
 
@@ -21,12 +21,12 @@ python -m pip install .          # 推荐：普通安装当前源码（含最新
 # 或：python -m pip install -e .  # 开发模式：改源码立即生效
 ```
 
-如需分发 wheel，可执行 `python -m pip wheel . --no-deps -w dist/wheel`，把生成的 `ya_lang-0.8.0-py3-none-any.whl` 发给他人用 `python -m pip install` 安装。
+如需分发 wheel，可执行 `python -m pip wheel . --no-deps -w dist/wheel`，把生成的 `ya_lang-0.9.0-py3-none-any.whl` 发给他人用 `python -m pip install` 安装。
 
 验证并创建第一个项目：
 
 ```bash
-ya --version                   # 输出 ya 0.8.0
+ya --version                   # 输出 ya 0.9.0
 ya new hello
 cd hello
 ya run                         # 运行 src/main.ya
@@ -63,7 +63,7 @@ ya build                       # 生成 dist/hello.mjs 和可双击打开的 dis
 
 > **关于 `ya build` 生成的 `.html`**：它是**浏览器里的命令行式交互页**——`print` 输出到页面终端区，`input` 弹出输入框并回显，适合单词本、计算器、问答脚本等；它不是带按钮/输入框表单 DOM 的 GUI 页面。若需要传统按钮表单界面，目前请编译为 Node 命令行程序或结合外部网页壳调用。
 
-## 远程依赖与芽圃（v0.8；主干含版本范围与 `ya.lock`）
+## 远程依赖与芽圃（v0.8；v0.9 含版本范围与 `ya.lock`）
 
 在项目的 `ya.toml` 里配置芽圃索引地址与依赖版本：
 
@@ -161,12 +161,12 @@ ya-lang/
 │   ├── fmt.py            # 代码格式化器
 │   ├── repl.py           # 交互式 REPL（增量编译与求值、提交历史与 Tab 补全）
 │   ├── js.py             # JavaScript 后端与浏览器 HTML 发布物（v0.5）
-│   ├── project.py        # ya.toml 项目配置、ya new 与依赖解析（v0.5；主干含版本范围与 ya.lock）
+│   ├── project.py        # ya.toml 项目配置、ya new 与依赖解析（v0.5；v0.9 含版本范围与 ya.lock）
 │   ├── playground.py     # 在线演练场运行接口（v0.6）
 │   ├── lsp.py            # 语言服务器（LSP over stdio，v0.7）
 │   ├── registry.py       # 静态芽圃索引拉取与包打包（v0.8）
-│   ├── versions.py       # 语义化版本与版本范围解析（主干）
-│   └── lock.py           # 依赖锁定文件 ya.lock 的读写与包内容指纹（主干）
+│   ├── versions.py       # 语义化版本与版本范围解析（v0.9）
+│   └── lock.py           # 依赖锁定文件 ya.lock 的读写与包内容指纹（v0.9）
 ├── tools/                # 文档网站生成器与一致性检查工具
 │   ├── build_site.py     # 生成静态文档网站与在线演练场到 site/（支持 Pyodide 镜像/本地包）
 │   ├── playground_page.py # 在线演练场自包含页面模板与内嵌数据
@@ -186,7 +186,7 @@ ya-lang/
 │   ├── test_v06.py       # v0.6 在线演练场运行接口与自包含页面测试
 │   ├── test_v07.py       # v0.7 LSP 端到端协议测试
 │   ├── test_v08.py       # v0.8 静态芽圃拉取、缓存与安全校验测试
-│   ├── test_v09.py       # 主干未发布新特性与集合/记录更新双后端回归测试
+│   ├── test_v09.py       # v0.9 新特性与集合/记录更新双后端回归测试
 │   ├── test_v10.py       # 函数值/接口泛型/HashMap Hash/Set/Option Result 方法与新标准库回归测试
 │   ├── test_v11.py       # P0 双后端自动差分测试：调用深度、JSON 深度、Float 文本、正则公共子集、随机表达式
 │   ├── test_v12.py       # P1 双后端差分测试：下标/复合赋值、迭代协议、高阶函数与排序、模式/守卫/解构、显式泛型实参、stdlib.test、验收示例
@@ -235,7 +235,7 @@ ya-lang/
 | ✅ v0.6 | 试种 | 浏览器在线演练场免安装直接运行，GitHub Pages 自动发布 |
 | ✅ v0.7 | 分枝 | `ya lsp` 语言服务器与 VS Code 智能提示（诊断、悬停、补全、跳转） |
 | ✅ v0.8 | 连枝 | 简化版静态芽圃：`ya fetch` 远程拉取与离线缓存、`ya pack` 打包发布、官方 Pages 芽圃 |
-| 主干（未发布） | 新用户体验收口 + 语言表达力补齐 | 字面量 match / `?` / 循环控制 / `with` 更新、非编辑安装带标准库、报错聚合与快速修复、token 格式化与独立测试用例、离线演练场；函数值/闭包、`trait`/`impl` 与用户泛型、HashMap/HashSet、Option/Result 方法、json/regex/time/args 标准库 |
+| ✅ v0.9 | 繁叶 | 主干特性纳入版本：新用户体验收口 + 语言表达力补齐 + P0/P1/P2 全部条目（位运算与 `**`、`ya check --json`、文本拼接与 IO、LSP 重构、依赖版本范围与 lockfile、内建类型 `impl`、REPL 历史与补全） |
 | v1.0 | 立枝 | 语言规范冻结，10 位以上真实用户 |
 | v2.0 | 成树 | 有真实项目用它写成并持续维护 |
 

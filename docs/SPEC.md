@@ -1,6 +1,6 @@
 # 芽语言（Ya）语言规范 · 草案
 
-**状态**：草案 v0.8.0（含当前主干未发布修订，2026-12-27）　**适用版本**：v0.8.0 之后的当前主干源码
+**状态**：草案 v0.9.0（2026-12-28）　**适用版本**：v0.9.0 及之后的当前主干源码
 
 > 本规范在 v1.0 之前允许随实现调整；v1.0 时冻结，之后不做破坏性改动。
 > 凡标 ⚠️ 的条目为**待定问题**，实现到对应特性前必须给出结论并回填。
@@ -255,7 +255,7 @@ fn describe<T>(v: T) -> String where T: Show { v.show() }
 | Q10 | 是否允许顶层语句（不在函数内写代码） | ✅ 不允许；顶层只能写 `fn`、`type` 和 `use`，语句要放进函数（报 E0203） | v0.1 语法分析前 |
 | Q11 | REPL 里能否直接写语句 | ✅ 仅 `ya repl` 允许顶层 `let`/`var`/赋值/表达式；源文件仍按 Q10 | v0.4 REPL 实现前 |
 
-## 9. 当前实现范围（v0.8.0 及当前主干）
+## 9. 当前实现范围（v0.9.0）
 
 **已实现**：
 
@@ -265,17 +265,17 @@ fn describe<T>(v: T) -> String where T: Show { v.show() }
 - v0.6 新增：基于 Pyodide 的在线演练场、`ya build` 产物与求值器逐字对齐、`input()` 弹窗交互。
 - v0.7 新增：`ya lsp` 语言服务器与 VS Code 扩展（实时诊断、悬停、补全、定义跳转）。
 - v0.8 新增：`ya.toml` 静态芽圃远程拉取与 sha256/离线缓存校验、`ya fetch`、`ya pack`、官方 Pages 示例芽圃。
-- **当前主干未发布新增**：标准库作为 `ya.stdlib` 包数据随 wheel 分发（非编辑安装后可直接 `use stdlib.*`）；字面量 `match`、`break`/`continue`、`not` 低于比较、`?` 后缀提前返回；记录 `with` 更新、列表 `.set/.remove_at/.contains`；`stdlib.map` 的 `IntMap` 更名为 `StrIntMap`；多错误恢复与上下文报错、解释器/JS 运行时渲染一致；LSP 模块补全、签名帮助与快速修复；token 级 `ya fmt`；支持独立 `test_` 函数的 `ya test`；演练场 Pyodide 镜像与离线包部署。
-- **当前主干三层能力补齐**：① 函数值/lambda/闭包与带字段枚举构造器作值；② `trait` 接口 + `impl Trait for Type`/固有 `impl`/泛型 `impl<T>` + 用户自定义泛型类型/函数与 `where` 约束；③ 内建通用 `HashMap<K,V>`/`HashSet<T>`（允许的键/元素类型限 `Int`/`Float`/`Bool`/`String`，解释器与 JS 后端 HashMap 采用哈希键、HashSet 采用哈希值）、`Option` 的 `is_some/is_none/unwrap_or/ok_or`、`Result` 的 `is_ok/is_err/unwrap_or/ok/err/map_err`、列表 `.try_get`、字符串 `.try_to_int/.try_to_float/.try_at`、内建 `from_code_point`；标准库新增 `stdlib.json`（`Json` 类型体系 + `parse/stringify` 等，错误用 `Result`）、`stdlib.regex`（非法正则返回 `Err`）、`stdlib.time`、`stdlib.args`（命令行参数，`ya run -- 参数...` 透传）与 `command_args`；修复递归函数内层 `var` 声明覆盖外层同名局部变量的作用域问题（`_Env.declare`）。新增 `tests/test_v10.py` 8 项回归；全量 86 项 unittest 通过。
-- 当前主干 P0 一致性修复：解释器与 JS 后端统一 1000 层调用深度上限 `E0708`；`Float` 转文本与转回统一、`Float.to_int()` 非有限值报 `E0709`；`stdlib.regex` 限定公共子集并统一中文错误；`stdlib.json` 嵌套深度上限 128 层；新增 `regex_compat.py` 与 `tests/test_v11.py` 双后端自动差分测试。
-- 当前主干 P1 语言表达力补齐：下标与复合赋值、`for` 遍历 `String`/`HashMap`/`HashSet`、`stdlib.list` 泛型高阶函数与 `xs.sort()/sort_by()`、lambda 期望类型推断、嵌套模式 + guard + `let` 记录解构、显式泛型实参、`stdlib.test` 断言补充；验收示例 `examples/13_word_freq.ya` 与 `tests/test_v12.py` 18 项双后端回归（详见下方「P1 语言表达力补齐」）。
-- 当前主干 P2 数值运算与字面量补齐：位运算 `&`/`|`/`^`、移位 `<<`/`>>`、幂运算 `**`、科学计数法字面量及对应复合赋值 `**= &= |= ^= <<= >>=`；新增运行时错误码 E0710/E0711/E0712 与 `tests/test_v13.py` 13 项双后端回归（详见下方「P2 数值运算与字面量补齐」）。
-- 当前主干 P2 机器可读诊断：`ya check --json` 输出结构化诊断（退出码与文本模式一致、标准错误为空），回归见 `tests/test_v14.py` 5 项（详见下方「P2 机器可读诊断」）。
-- 当前主干 P2 文本拼接与 IO 扩展：内建 `join_text`（`stdlib.text.join` / `stdlib.list.join_strings` 改为委托，整体 O(n)）、`print_err`、`append_file`、`env_get`、`exit`；新增 `stdlib.path` 模块（`join`/`dirname`/`basename`/`extname`/`is_absolute`）与 `stdlib.io` 的 `print_err_line`/`append_text`/`env`/`exit_program`；回归见 `tests/test_v15.py` 12 项双后端差分（详见下方「P2 文本拼接与 IO 扩展」）。
-- 当前主干 P2 LSP 重构能力：`ya lsp` 新增查找引用、重命名（`prepareRename` + `rename`）、文档符号与整篇格式化，并补齐对 P1/P2 新语法的语义支持；回归见 `tests/test_v16.py` 21 项（详见下方「P2 LSP 重构能力」）。
-- 当前主干 P2 依赖版本范围与锁文件：`[dependencies]` 支持语义化版本范围，`ya fetch` 生成 `ya.lock` 实现可复现安装，新增 `ya fetch --locked` / `--update`；回归见 `tests/test_v17.py` 14 项（详见下方「P2 依赖版本范围与锁文件」）。
-- 当前主干 P2 内建类型 `impl`：`Int`/`Float`/`Bool`/`String` 与 `List<T>`/`Option<T>`/`Result<T,E>`/`HashMap<K,V>`/`HashSet<T>` 可写固有 `impl` 与 `impl Trait for`（泛型只接受全泛型形式、内建方法不可覆盖、注册表按编译单元共享）；回归见 `tests/test_v18.py` 21 项（详见下方「P2 内建类型 impl」）。
-- 当前主干 P2 REPL 历史与补全：`ya repl` 记录提交历史（交互模式落盘 `~/.ya/repl_history`，可用 `YA_REPL_HISTORY` / `--no-history` / `--history-file` 控制）并提供 Tab 补全（冒号命令、关键字、内建函数、会话绑定、成员方法）；回归见 `tests/test_v19.py` 26 项（详见下方「P2 REPL 历史与补全」）。
+- **v0.9 新增（此前长期在主干未发布）**：标准库作为 `ya.stdlib` 包数据随 wheel 分发（非编辑安装后可直接 `use stdlib.*`）；字面量 `match`、`break`/`continue`、`not` 低于比较、`?` 后缀提前返回；记录 `with` 更新、列表 `.set/.remove_at/.contains`；`stdlib.map` 的 `IntMap` 更名为 `StrIntMap`；多错误恢复与上下文报错、解释器/JS 运行时渲染一致；LSP 模块补全、签名帮助与快速修复；token 级 `ya fmt`；支持独立 `test_` 函数的 `ya test`；演练场 Pyodide 镜像与离线包部署。
+- **v0.9 三层能力补齐**：① 函数值/lambda/闭包与带字段枚举构造器作值；② `trait` 接口 + `impl Trait for Type`/固有 `impl`/泛型 `impl<T>` + 用户自定义泛型类型/函数与 `where` 约束；③ 内建通用 `HashMap<K,V>`/`HashSet<T>`（允许的键/元素类型限 `Int`/`Float`/`Bool`/`String`，解释器与 JS 后端 HashMap 采用哈希键、HashSet 采用哈希值）、`Option` 的 `is_some/is_none/unwrap_or/ok_or`、`Result` 的 `is_ok/is_err/unwrap_or/ok/err/map_err`、列表 `.try_get`、字符串 `.try_to_int/.try_to_float/.try_at`、内建 `from_code_point`；标准库新增 `stdlib.json`（`Json` 类型体系 + `parse/stringify` 等，错误用 `Result`）、`stdlib.regex`（非法正则返回 `Err`）、`stdlib.time`、`stdlib.args`（命令行参数，`ya run -- 参数...` 透传）与 `command_args`；修复递归函数内层 `var` 声明覆盖外层同名局部变量的作用域问题（`_Env.declare`）。新增 `tests/test_v10.py` 8 项回归；全量 86 项 unittest 通过。
+- v0.9 P0 一致性修复：解释器与 JS 后端统一 1000 层调用深度上限 `E0708`；`Float` 转文本与转回统一、`Float.to_int()` 非有限值报 `E0709`；`stdlib.regex` 限定公共子集并统一中文错误；`stdlib.json` 嵌套深度上限 128 层；新增 `regex_compat.py` 与 `tests/test_v11.py` 双后端自动差分测试。
+- v0.9 P1 语言表达力补齐：下标与复合赋值、`for` 遍历 `String`/`HashMap`/`HashSet`、`stdlib.list` 泛型高阶函数与 `xs.sort()/sort_by()`、lambda 期望类型推断、嵌套模式 + guard + `let` 记录解构、显式泛型实参、`stdlib.test` 断言补充；验收示例 `examples/13_word_freq.ya` 与 `tests/test_v12.py` 18 项双后端回归（详见下方「P1 语言表达力补齐」）。
+- v0.9 P2 数值运算与字面量补齐：位运算 `&`/`|`/`^`、移位 `<<`/`>>`、幂运算 `**`、科学计数法字面量及对应复合赋值 `**= &= |= ^= <<= >>=`；新增运行时错误码 E0710/E0711/E0712 与 `tests/test_v13.py` 13 项双后端回归（详见下方「P2 数值运算与字面量补齐」）。
+- v0.9 P2 机器可读诊断：`ya check --json` 输出结构化诊断（退出码与文本模式一致、标准错误为空），回归见 `tests/test_v14.py` 5 项（详见下方「P2 机器可读诊断」）。
+- v0.9 P2 文本拼接与 IO 扩展：内建 `join_text`（`stdlib.text.join` / `stdlib.list.join_strings` 改为委托，整体 O(n)）、`print_err`、`append_file`、`env_get`、`exit`；新增 `stdlib.path` 模块（`join`/`dirname`/`basename`/`extname`/`is_absolute`）与 `stdlib.io` 的 `print_err_line`/`append_text`/`env`/`exit_program`；回归见 `tests/test_v15.py` 12 项双后端差分（详见下方「P2 文本拼接与 IO 扩展」）。
+- v0.9 P2 LSP 重构能力：`ya lsp` 新增查找引用、重命名（`prepareRename` + `rename`）、文档符号与整篇格式化，并补齐对 P1/P2 新语法的语义支持；回归见 `tests/test_v16.py` 21 项（详见下方「P2 LSP 重构能力」）。
+- v0.9 P2 依赖版本范围与锁文件：`[dependencies]` 支持语义化版本范围，`ya fetch` 生成 `ya.lock` 实现可复现安装，新增 `ya fetch --locked` / `--update`；回归见 `tests/test_v17.py` 14 项（详见下方「P2 依赖版本范围与锁文件」）。
+- v0.9 P2 内建类型 `impl`：`Int`/`Float`/`Bool`/`String` 与 `List<T>`/`Option<T>`/`Result<T,E>`/`HashMap<K,V>`/`HashSet<T>` 可写固有 `impl` 与 `impl Trait for`（泛型只接受全泛型形式、内建方法不可覆盖、注册表按编译单元共享）；回归见 `tests/test_v18.py` 21 项（详见下方「P2 内建类型 impl」）。
+- v0.9 P2 REPL 历史与补全：`ya repl` 记录提交历史（交互模式落盘 `~/.ya/repl_history`，可用 `YA_REPL_HISTORY` / `--no-history` / `--history-file` 控制）并提供 Tab 补全（冒号命令、关键字、内建函数、会话绑定、成员方法）；回归见 `tests/test_v19.py` 26 项（详见下方「P2 REPL 历史与补全」）。
 
 **Float 文本规则（v0.9 起两端一致）**：`Float` 转文本（`print`、字符串插值、`.to_string()`、列表/记录的文本形式、`json.stringify` 的数值输出）按最短往返十进制数字渲染：非有限值为 `inf`、`-inf`、`nan`；负零为 `-0.0`；十进制指数在 [-4, 16) 内用定点写法且整数值补 `.0`（`1.0`、`1000000000000000.0`、`0.0001`），其余用科学计数法且指数至少两位、正指数带 `+`（`1e+16`、`1.5e-07`、`5e-324`、`1.7976931348623157e+308`）。文本转 `Float`（`"…".to_float()` 与 `try_to_float()`）接受首尾空白、可选 `+`/`-`、`[0-9]+(\.[0-9]*)?` 或 `\.[0-9]+`、可选指数 `[eE][+-]?[0-9]+`；不接受下划线、`inf`/`nan` 文本、十六进制；超出双精度范围时得到 `inf`/`-inf` 或 `0.0`。
 
@@ -285,7 +285,7 @@ fn describe<T>(v: T) -> String where T: Show { v.show() }
 
 **调用深度上限（v0.9 起两端一致）**：函数调用（含闭包/lambda、局部函数与递归）计入调用层数，上限 1000 层；超过时两端给出 `E0708`（「函数调用的层数太深了（超过 1000 层）」）并附带递归改循环的提示，退出码为 1。
 
-**P1 语言表达力补齐（v0.9 主干，解释器与 JS 后端一致）**：
+**P1 语言表达力补齐（v0.9，解释器与 JS 后端一致）**：
 
 - **下标与复合赋值**：列表支持读写下标 `xs[i]`（`i: Int`，`0 <= i < xs.len()`，越界报 `E0705`；`let xs` 是浅不可变，元素仍可写入，与 `.set(i, v)` 一致）；字符串支持只读下标 `s[i]`（返回 `String`，越界报 `E0707`；给字符串下标赋值报 `E0301`）；下标可嵌套 `matrix[i][j]`，`[` 必须与前一 token 同行。语句级赋值目标可以是变量或列表下标，支持 `=` 与复合赋值 `+= -= *= /= %=`，`a op= b` 语义等价 `a = a op b`（同样做类型检查，例如 Int 与 Float 不可混算）；给 `let` 变量赋值报 `E0403`；赋值号左边不是变量或列表元素报 `E0201`。字符串支持 `+=`（等价 `s = s + ...`）。
 - **`for` 迭代协议**：`for x in 可迭代对象 { ... }` 支持：半开/闭区间（元素为 `Int`）、`List<T>`（元素 `T`）、`String`（逐个字符，元素为单字符 `String`，按字符顺序）、`HashMap<K, V>`（元素为键 `K`，按插入顺序，重复 `insert` 已有键不改变键的顺序）、`HashSet<T>`（元素为 `T`，按首次插入顺序，重复插入不改变顺序）。`HashSet` 的解释器实现为有序集合，两端遍历顺序一致。其他类型（如 `Int`、`Bool`、函数值）报 `E0301`；区间字面量可直接写在 `for i in 0..n` 中，变量保存的区间值仍不支持（`E0307`）。
@@ -301,7 +301,7 @@ fn describe<T>(v: T) -> String where T: Show { v.show() }
 - **`stdlib.test` 断言补充**：新增 `assert_eq_float(actual, expected, what)`（精确相等）、`assert_within(actual, expected, eps, what)`（`|actual - expected| <= eps`，`NaN` 一律不通过）、`assert_almost_eq(actual, expected, what)`（默认误差 `0.000001`）、泛型 `assert_some<T>(value: Option<T>, what) -> T`、`assert_ok<T, E>(value: Result<T, E>, what) -> T`、`assert_all<T>(xs: List<T>, pred: fn(T) -> Bool, what)`（空列表通过）；失败统一通过 `abort` 报 `E0706`，双后端文案一致。
 - **验收与回归**：`examples/13_word_freq.ya` 是 380 行的词频统计 + 排行榜程序（覆盖上述全部能力，末尾自检并打印「自检通过」），解释器与 `ya build` 产物输出逐字一致；`tests/test_v12.py` 含 18 项双后端回归（下标/复合赋值与越界、迭代协议、高阶函数与稳定排序、lambda 诊断、模式/守卫/解构与 18 组错误诊断、显式泛型实参、`stdlib.test` 断言成败文案、验收示例、新语法格式化幂等与重解析）。`fmt` 的泛型名单同步收录 `HashMap`/`HashSet`，`id<Int>(3)` 等显式泛型实参保持紧贴渲染。
 
-**P2 数值运算与字面量补齐（v0.9 主干，解释器与 JS 后端一致）**：
+**P2 数值运算与字面量补齐（v0.9，解释器与 JS 后端一致）**：
 
 - **位运算与移位**：`&`（按位与）、`|`（按位或）、`^`（按位异或）、`<<`、`>>`（算术右移）只接受 `Int`，其他类型或两边类型不一致报 `E0301`；结果仍走 64 位范围检查（溢出 `E0702`）；移位位数必须在 0～63，否则报 `E0712`。优先级为 `&` 紧于 `^` 紧于 `|`，整体低于加减乘除、高于比较；`-8 >> 1 == -4`、`(-1) >> 63 == -1`。
 - **幂运算 `**`**：右结合且比一元负号更紧（`-2 ** 2 == -4`、`2 ** 3 ** 2 == 512`）。`Int ** Int` 得 `Int`：指数为负报 `E0710`，结果超出 `Int` 报 `E0702`，`0 ** 0 == 1`。`Float ** Float` 得 `Float`：与 `Math.pow` 语义对齐——指数为 0 或底数为 1.0 得 1.0，底数 0.0 且指数为负报 `E0701`，底数为负且指数为有限非整数报 `E0711`，底数 -1.0 且指数为 `±inf` 得 1.0，溢出得 `inf`/`-inf`（符号由底数与指数奇偶决定），其余按双精度幂计算。两边类型必须同为 `Int` 或同为 `Float`，否则 `E0301`。
@@ -310,14 +310,14 @@ fn describe<T>(v: T) -> String where T: Show { v.show() }
 - **词法兼容**：新增 `>>` token 后，嵌套泛型收尾（`List<List<Int>>`、`HashMap<String, List<Int>>`、`id<List<Int>>([1])`、`List<List<List<Int>>>`）在语法分析时把 `>>` 就地拆成两个 `>`，`ya fmt` 在泛型深度 ≥2 时按紧贴的 `>>` 渲染、否则按位移运算符加空格；`>>`/`<<`/`**`/`&`/`^` 及新复合赋值在 `ya fmt` 中按二元运算符留空格，格式化保持幂等。
 - **回归**：`tests/test_v13.py` 13 项双后端差分（位运算取值与优先级、移位越界与溢出、`Int`/`Float` 幂取值与四类运行时错误、字面量写法与误写诊断、复合赋值、嵌套泛型兼容、新运算符格式化幂等与重解析）。
 
-**P2 机器可读诊断（`ya check --json`，v0.9 主干）**：
+**P2 机器可读诊断（`ya check --json`，v0.9）**：
 
 - `ya check [文件] --json` 把诊断以**单个 JSON 对象打到标准输出**（标准错误保持为空），退出码与文本模式一致（0 通过 / 1 有错误 / 2 用法错误）。对象字段：`version`（芽语言版本）、`ok`（是否通过）、`file`（入口文件，省略文件时为项目入口）、`error_count`、`diagnostics`（诊断数组）。
 - 每条诊断：`code`（如 `E0301`）、`severity`（当前只有 `error`）、`message`、`hint`、`path`、`line`、`column`、`length`（行列均从 1 开始）、`related`（关联位置数组，每项含 `label`/`path`/`line`/`column`/`length`）。
 - 命令行级错误（找不到文件 `E0001`、不是 UTF-8 `E0002`、没有项目入口或 `ya.toml` 配置问题 `E0003`）也以同样的诊断结构给出（`path` 为空、`line`/`column`/`length` 为 0）。
 - 文本模式输出与退出码不变；回归见 `tests/test_v14.py`（5 项）。
 
-**P2 文本拼接与 IO 扩展（v0.9 主干，解释器与 JS 后端一致）**：
+**P2 文本拼接与 IO 扩展（v0.9，解释器与 JS 后端一致）**：
 
 - **文本拼接**：
   - 新增内建 `join_text(parts: List<String>, sep: String) -> String`：把列表元素按文本渲染后一次性拼接，整体 O(n)；`stdlib.text.join` 与 `stdlib.list.join_strings` 改为直接委托给它，不再在循环里 `out = out + ...`（那是 O(n²)）。
@@ -329,7 +329,7 @@ fn describe<T>(v: T) -> String where T: Show { v.show() }
 - **路径模块 `stdlib.path`**（纯芽语言实现，只做文本处理、不访问文件系统，两端结果一致）：`/` 与 `\` 都算分隔符，返回值统一用 `/`。`join(parts: List<String>) -> String`（空片段忽略；遇到绝对路径片段从它重新开始；不产生重复的 `/`）、`dirname(p)`（末尾带 `/` 视为目录本身：`a/b/` → `a/b`；无分隔符返回 `.`；根目录返回 `/` 或 `C:/`）、`basename(p)`（去掉目录与末尾 `/`）、`extname(p)`（含点；无扩展名或以点开头的文件名返回空文本）、`is_absolute(p)`（以 `/` 开头或 `C:/` 形式）。
 - **回归**：`tests/test_v15.py` 12 项双后端差分（`join_text` 取值与标准库委托、1000 段构建器写法、内建作值与类型/个数诊断、`stdlib.path` 全部取值、`print_err` 只写 stderr、追加写与读回、`env_get`、退出码与低 8 位、`ya test` 中 `exit` 记失败）。
 
-**P2 LSP 重构能力（v0.9 主干，`ya lsp`）**：
+**P2 LSP 重构能力（v0.9，`ya lsp`）**：
 
 - **查找引用 `textDocument/references`**：从声明或任意引用点出发，收集局部变量与参数（按符号身份）、函数、类型（参数/变量/返回类型注解、`impl` 头、记录字面量与记录模式、显式类型实参）、枚举构造器（分支声明 + 调用 + 模式，含嵌套模式）、方法（接口声明、实现、按接收者类型的实例调用；接口方法连带实现类型里的同名方法）；`context.includeDeclaration` 为 `false` 时不返回声明点。记录字段、模块别名、内建函数与 `self` 参数返回空列表。
 - **重命名 `textDocument/prepareRename` + `textDocument/rename`**：`prepareRename` 返回名字范围与占位名，不支持的位置（记录字段、模块别名、内建函数、`self` 参数）返回 `null`；`rename` 按与引用相同的位置生成 `WorkspaceEdit.changes`（可跨 `use` 导入的模块），新名字不是合法标识符、是关键字或 `self` 时返回 JSON-RPC `-32602` 中文错误，不支持的位置返回 `null`；只采信与编辑器缓冲区文本一致的模块，避免按过期快照改字。
@@ -338,7 +338,7 @@ fn describe<T>(v: T) -> String where T: Show { v.show() }
 - **对 P1/P2 新语法的语义支持**：下标与复合赋值、嵌套模式（按外层字段类型解析子模式里的构造器）、`sort`/`sort_by` 等成员补全、`for` 遍历 `String`/`HashMap`/`HashSet`、位运算与 `**`、新内建 `join_text`/`print_err`/`append_file`/`env_get`/`exit` 的签名与文档、`stdlib.path` 等模块成员补全与跳转定义均已覆盖；类型注解位置也支持悬停与跳转定义。
 - **回归**：`tests/test_v16.py` 21 项（能力声明与关键字表、文档符号树、局部与跨模块引用、构造器与嵌套模式、类型注解位置、方法、`prepareRename`/`rename` 及错误分支、格式化三种情形与 CRLF、新语法的引用/重命名/悬停/补全/定义）。
 
-**P2 依赖版本范围与锁文件（v0.9 主干，`ya.toml` + `ya.lock`）**：
+**P2 依赖版本范围与锁文件（v0.9，`ya.toml` + `ya.lock`）**：
 
 - **版本范围写法**（只用于依赖声明，不影响语言本身）：
   - 精确版本：`"1.2.0"`——纯版本号保持旧的精确文本匹配（即使不是语义化版本也照旧按文本比）；
@@ -360,7 +360,7 @@ fn describe<T>(v: T) -> String where T: Show { v.show() }
   - 锁文件不是合法 TOML、格式版本不认识或记录缺字段时报 `E0003`。
 - **回归**：`tests/test_v17.py` 14 项（范围取值与比较、预发布与构建元数据、非法写法、锁文件往返与格式校验、内容指纹、范围取最高版本与锁文件钉版本、`--locked`/`--update`/路径依赖范围、旧式精确版本文案兼容、远程索引 + 离线 + 指纹被篡改）。
 
-**P2 内建类型 `impl`（v0.9 主干，解释器与 JS 后端一致）**：
+**P2 内建类型 `impl`（v0.9，解释器与 JS 后端一致）**：
 
 - **可以写 impl 的内建类型**：`Int`、`Float`、`Bool`、`String`（标量）与 `List<T>`、`Option<T>`、`Result<T,E>`、`HashMap<K,V>`、`HashSet<T>`（泛型；别名 `Map`/`Set` 归一化为 `HashMap`/`HashSet`）。`Void`/`Never` 报 `E0303`「不能写 impl」，未知类型名仍报 `E0304`。
 - **写法**：
@@ -379,7 +379,7 @@ fn describe<T>(v: T) -> String where T: Show { v.show() }
 - **格式化**：`ya fmt` 把 `impl<T>` 的类型参数列表按紧贴渲染（`impl<T> List<T>`），泛型列表里的嵌套 `<` 同样按泛型开括号处理，格式化保持幂等。
 - **回归**：`tests/test_v18.py` 21 项（标量与泛型固有 impl、别名、`impl Trait for` 与动态分发、跨模块可见与重名拒绝、覆盖内建方法/特化/`Void`/未知类型/参数类型等诊断、编译单元隔离、REPL 增量与回滚、格式化幂等、LSP 成员补全）。
 
-**P2 REPL 历史与补全（v0.9 主干）**：
+**P2 REPL 历史与补全（v0.9）**：
 
 - **历史记录**：
   - 每次提交记一条：完整的多行输入算一条，冒号命令也算一条；空白输入不记，与上一条完全相同的输入不重复记；最多保留 1000 条。
